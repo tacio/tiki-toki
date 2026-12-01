@@ -1,139 +1,111 @@
-# Tiki-Toki (時) — Personal Time & Sink Tracker
+# Tiki-Toki
 
-> *"Toki is the current of time; Tiki is the carved stone you drop into the river to mark where you stand."*
+> Tiki / Toki (時) / tick-tock. The stream of your time, kept where you work.
 
-**Tiki-Toki** is a personal time-tracking web application built to effortlessly capture every time sink throughout your day, while balancing intentional deep work and daily upkeep.
+Tiki-Toki runs quietly in the background and keeps an unbroken record of your
+time, counted in [daykeep](../daykeep)'s personal days.
 
----
+1. **The stream of time never stops.** What you did with a slice of it can be
+   labelled or not, and have an intention or not. There are no gaps: every
+   moment belongs to exactly one slice.
+2. **Time is personal.** Days, stamps and durations follow your daykeep
+   profile (`~/.config/daykeep/config`): `14370.5390` is a moment, `.0625` is
+   ninety minutes, and a day turns over at your boundary, not at midnight.
+   There are no weeks or months as units.
+3. **Lowest possible attrition.** A user service cuts the stream by itself
+   when you leave the machine and come back, and records which window had
+   focus as evidence. You glance at the panel; a hotkey takes one line.
+4. **Works where work is done.** This machine first (Linux, X11, MATE).
+5. **Local-first.** One SQLite file, no cloud. Export and import JSONL, or
+   export `START - END` ranges that `daykeep -f` sums directly.
 
-## 🗿 The Triple Play on Words
+## How it works
 
-1. **Tiki (Hawaiian / Polynesian Tradition):** Carved figures (*kiʻi*) that serve as tangible vessels. Like dropping a carved stone into a flowing river, Tiki-Toki turns invisible hours into deliberate, immovable markers.
-2. **Toki (時 — Japanese / *Final Fantasy V*):** The Japanese word for "time" and the root of **Tokimadōshi** (時魔道士 — *Time Mage*), the classic job class commanding the flow, pace, and speed of time.
-3. **Tick-Tock (Onomatopoeia):** The mechanical, universal cadence of time passing.
+The record is a list of *marks*, cuts in the stream. A slice runs from one
+mark to the next; the last one is still running.
 
----
+- **Intention** is what you said you would do, declared when the slice starts.
+  You can only declare one while the slice is younger than the grace period
+  (`.0050`, about 7 minutes); you cannot intend the past.
+- **Label** is what the slice actually was. Add or change it any time.
+- **Away** slices start at your last input when you go idle, lock the screen,
+  suspend or shut down. They stay unlabelled until you say what they were;
+  nothing is inferred.
+- **Window evidence** (application and title of the focused window) is kept
+  apart from what you declare. It shows what a slice looked like and where
+  you switched, and never labels anything by itself.
 
-## ⚡ Core Features of the MVP
+## Daily use
 
-* **Obligatory 3-Way Classification:** Every activity is classified into one of three core channels:
-  * 🟢 **Productive:** Deep work, coding, focused learning, creative flow.
-  * 🟡 **Upkeep:** Necessary maintenance, admin, email triage, chores, team syncs.
-  * 🔴 **Time Sink:** Procrastination, rabbit holes, mindless doomscrolling, compulsive tab hopping.
-* **Hybrid Tracking Model:**
-  * **Live Active Totem:** Start a session with one tap or `Space`. Watch the arcane time ring flow, pause/freeze time, or drop the totem into the river when complete.
-  * **Retroactive Logging (`R`):** Log time blocks after the fact ("I just spent 35m researching tools" or "Lost 20m to Twitter").
-* **"Caught Slipping?" Quick Sink Catcher:**
-  * 1-tap presets to log distractions the moment you catch yourself slipping (`Doomscrolling 15m/30m`, `YouTube 20m`, etc.).
-* **The River of Time (時流):**
-  * Chronological ledger of all totems placed in the river.
-  * Daily grouping with total duration calculations.
-  * Filter by classification (`All`, `Productive`, `Upkeep`, `Sinks`) and search by text or `#tags`.
-  * Inline editing, deletion, and individual re-syncing.
-* **Daily Balance & Time Mage Ratios:**
-  * Visual segmented river bar showing your balance of Productive vs Upkeep vs Sink.
-  * Time Mage Focus Ratio assessment and sink warning alerts.
-* **Google Spreadsheets as the Primary Data Repository:**
-  * Uses a lightweight **Google Apps Script Web App** bridge.
-  * **Zero Google Cloud Console configuration**, zero OAuth client expiration headaches.
-  * Syncs timestamp, start/end times, duration, classification, activity name, tags, and notes.
-* **Local-First & Offline Tolerant:**
-  * Entries save instantly to browser storage (`localStorage`) with zero latency.
-  * Automatic background push to Google Sheets with sync status badges (`Local`, `Syncing`, `Synced`, `Failed / Retry`).
-  * Full CSV and JSON export/backup anytime.
-* **Desktop & Mobile Responsive:**
-  * Designed for desktop keyboard shortcuts (`Space`, `Enter`, `R`, `1`, `2`, `3`).
-  * Mobile-optimized layout with viewport meta tags, tap targets, and touch-friendly controls.
+Press the hotkey (Ctrl+Alt+Space by default) and type one line:
 
----
+| You type | Enter does |
+|---|---|
+| `write report` | cut now; the new slice intends *write report* |
+| `@.45 browsing` | it ended earlier: cut at `.45`; `.45` → now was *browsing* |
+| `@` | lists the moments focus switched in this slice; arrows and Enter pick one |
+| Shift+Enter | label the current slice instead of cutting |
+| Ctrl+Enter | label the previous slice (what was that absence?) |
 
-## 🚀 Getting Started
+The panel shows the current slice and how long it has run, like
+`write report .0417` or `away .0123`. Its menu has the same actions, your
+recent intentions (one click starts one) and today's view.
 
-### 1. Install & Run Locally
+When you come back after a long absence, a notification offers to label it or
+to resume what you intended before you left.
 
-```bash
-# Install dependencies
-npm install
+### From the terminal
 
-# Start the dev server (localhost only)
-npm run dev
-
-# Or expose it on your LAN for quick phone testing (plain HTTP, trusted networks only)
-npm run dev:lan
+```console
+$ tt                         # the slice you are in
+since 14370.4564  .0417  write report  [intended]
+$ tt now write report        # cut now, with an intention
+$ tt cut .45 browsing        # forgot to cut: it ended at .45
+$ tt label -1 lunch          # label the slice before this one
+$ tt undo                    # revert your last change
+$ tt day                     # today: slices, evidence, totals
+$ tt day -1 --hm             # yesterday, in hours and minutes
+$ tt evidence                # focus and switch points of this slice
+$ tt export > record.jsonl   # everything, lossless
+$ tt import record.jsonl     # merge it back (idempotent)
+$ tt export --format daykeep --name lunch | daykeep -s --hm
 ```
 
-Open `http://localhost:5173` in your browser. For day-to-day phone use, prefer the deployed HTTPS site (see below): it installs as an offline-capable app.
+REF, wherever a moment is expected: `14370.4512`, `.4512` (today), `70.45`
+(most recent day ending in 70), `10:48`, or `-.0104` (that long ago). Where a
+slice is expected, `0` is the current one and `-1` the one before.
 
-### 2. Quality checks
+## Install
 
-```bash
-npm run lint           # ESLint (typescript-eslint + react-hooks)
-npm run typecheck      # tsc
-npm test               # Vitest unit/integration tests
-npm run test:coverage  # same, with coverage thresholds enforced
-npm run test:e2e       # Playwright smoke tests against a production build
-npm run check          # everything except e2e
+```sh
+scripts/install.sh          # preview what will be installed where
+scripts/install.sh --apply  # install
+scripts/install.sh --uninstall
 ```
 
-The Google Apps Script bridge lives in `src/bridge/appsScript.js`. The Settings screen embeds that exact file for copy-paste, and the tests run it against an in-memory emulation of SpreadsheetApp, so the deployed script and the tested script are always the same code.
+It installs `tt` into `~/.local/bin` (an environment that sees the system
+PyGObject), a systemd user service started at login by an autostart entry,
+and a MATE keybinding for `tt prompt` in the first free custom slot:
+Ctrl+Alt+Space, or set `HOTKEY='<Primary><Alt>t'` to choose another. It never
+takes a key that is already bound. (Super combinations do not work on Linux
+Mint while mintmenu holds the Super key.) Your data stays in
+`~/.local/share/tiki-toki`. `tt doctor` checks the pieces.
 
-### 3. Deployment (GitHub Pages)
+Settings live in `~/.config/tiki-toki/config` (`tt config` prints the
+defaults). Epoch and day length always come from daykeep's own config.
 
-Pushing to `main` runs `.github/workflows/deploy.yml`. It runs CI (audit, lint, typecheck, tests, build, Playwright) and then publishes `dist/` to GitHub Pages at `https://<user>.github.io/<repo>/`. One-time setup: in **Settings → Pages**, set **Source: GitHub Actions**. Pull requests run CI only.
+## Development
 
----
+```sh
+make check                   # ruff, mypy --strict, pytest
+TIKITOKI_DATA_DIR=$(mktemp -d) uv run tt daemon
+```
 
-## 📊 Connecting to Google Sheets (60-Second Setup)
+`TIKITOKI_NOW=@UNIX` pins the clock, like daykeep's `DAYKEEP_NOW`. The
+daykeep tests compare against the installed `daykeep` binary when present.
 
-1. Create a new Google Spreadsheet at [sheets.new](https://sheets.new).
-2. In the Google Sheets menu, click **Extensions > Apps Script**.
-3. In Tiki-Toki, open **Settings (gear icon)** > click **"1-Min Setup Guide"** > click **"Copy Script Code"**.
-4. Paste the copied code into Google Apps Script and click **Save** (disk icon).
-5. In the function dropdown pick **`setupToken`** and click **Run**. Copy the token printed in the **Execution log**. This is your bridge's shared secret; run it again any time to rotate it.
-6. Click **Deploy > New deployment**:
-   * Type: **Web app**
-   * Description: `Tiki-Toki Bridge`
-   * Execute as: **Me**
-   * Who has access: **Anyone** (required for the app to reach it; every request is checked against your token, and `GET` only returns a health check)
-7. Click **Deploy**, then click **Authorize access**.
-   > **Note on "Google hasn’t verified this app":**
-   > Google displays this standard warning for any private Apps Script you write. Because this is your own script running on your own Google account, it is 100% safe.
-   > 1. Click the small **"Advanced"** link (bottom-left of the warning popup).
-   > 2. Click **"Go to Tiki-Toki Bridge (unsafe)"** (or "Go to Untitled project (unsafe)").
-   > 3. Click **"Allow"**.
-8. Copy the generated Web app URL (ends in `/exec`).
-9. Paste the URL **and the token** into Tiki-Toki Settings and click **Save Configuration**!
+See [docs/privacy.md](docs/privacy.md) for what is and is not recorded.
 
-**Upgrading from the v1 (token-less) script:** paste the new script, run `setupToken`, then use **Deploy > Manage deployments > Edit (pencil) > Version: New version > Deploy**. The URL stays the same. Existing rows keep working; four columns (`Start (ISO)`, `End (ISO)`, `Updated At`, `Deleted`) are added automatically.
+## License
 
-### Security notes
-
-* Treat the Web App URL + token like a password: together they grant read/write access to your log. Both are stored in this browser's `localStorage`.
-* The **Show QR Code** hand-off link carries the token in the URL `#fragment`, which browsers never send to servers. The app strips it from the address bar on load and **asks before connecting** to any sheet from a link.
-* Text written to the sheet and to CSV exports is forced to plain text, so a title like `=IMPORTXML(...)` can never run as a formula.
-* Production builds ship a strict Content-Security-Policy (`script-src 'self'`; network access only to Google Apps Script).
-
-From then on, every totem and time sink you record will automatically sync to your personal Google Sheet!
-
----
-
-## ⌨️ Keyboard Shortcuts
-
-| Shortcut | Action |
-| :--- | :--- |
-| `Space` | Pause or Resume the active live totem |
-| `Enter` | Drop and complete active totem into the River |
-| `R` | Open retroactive log modal ("Log Past") |
-| `1` | Select **Productive** classification |
-| `2` | Select **Upkeep** classification |
-| `3` | Select **Time Sink** classification |
-| `Esc` | Close any open modal |
-
----
-
-## 🛠️ Tech Stack
-
-* **Framework:** React 18 + TypeScript + Vite
-* **Styling:** Tailwind CSS (Dark theme with custom Tiki & Toki stone palette)
-* **Icons:** Lucide React
-* **Data Storage:** LocalStorage (local-first) + Google Apps Script Web App (cloud sheet repository)
+GPLv3 or later.

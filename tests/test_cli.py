@@ -1,0 +1,114 @@
+from __future__ import annotations
+
+import json
+from collections.abc import Callable
+from pathlib import Path
+
+import pytest
+
+from tikitoki.cli import main
+
+from .conftest import EPOCH
+
+DAY = 14370
+Run = Callable[..., tuple[int, str, str]]
+
+
+@pytest.fixture
+def tt(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> Run:
+    """Run `tt` at a pinned moment, against a temporary record and your profile."""
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    monkeypatch.setenv("TIKITOKI_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("DAYKEEP_EPOCH", "1987-07-28 03:00 -0300")
+    monkeypatch.delenv("DAYKEEP_DAY_LENGTH", raising=False)
+    start = EPOCH + DAY * 86400
+
+    def run(*argv: str, at: float = 0.0) -> tuple[int, str, str]:
+        monkeypatch.setenv("TIKITOKI_NOW", f"@{start + round(at * 86400)}")
+        code = main(list(argv))
+        out, err = capsys.readouterr()
+        return code, out, err
+
+    return run
+
+
+def test_a_day_from_the_terminal(tt: Run) -> None:
+    code, _, err = tt("status")
+    assert code == 1 and "has not started" in err
+
+    assert tt("now", at=0.3)[1].startswith("since 14370.3000  .0000")
+    code, out, _ = tt("now", "write", "report", at=0.4)
+    assert code == 0 and "write report  [intended]" in out
+    code, out, _ = tt("cut", ".45", "browsing", at=0.52)
+    assert code == 0 and "cut at 14370.4500 (label)" in out
+    assert tt("label", "-1", "writing", at=0.53)[0] == 0
+    assert "since 14370.4500  .0800  browsing" in tt(at=0.53)[1]
+
+    code, out, _ = tt("day", "--no-apps", at=0.6)
+    assert code == 0
+    assert "writing ← meant write report" in out
+    assert "here .3000 · away .0000" in out
+    assert "intended .0500 · labelled after .1500 · unaccounted .1000" in out
+
+    assert tt("undo", at=0.6)[0] == 0
+    after = tt("day", "--no-apps", at=0.6)[1]
+    assert "  .4000    .0500        write report\n" in after and "writing" not in after
+
+
+def test_slice_reference_or_label(tt: Run) -> None:
+    tt("now", "a", at=0.1)
+    tt("now", "b", at=0.2)
+    tt("label", "2024 planning", at=0.25)  # one quoted word: all label
+    assert "2024 planning" in tt("status", at=0.25)[1]
+    tt("label", "-1", "A", at=0.25)
+    tt("label", ".15", "still A", at=0.25)
+    assert "still A ← meant a" in tt("day", at=0.25)[1]
+
+
+def test_move_merge_and_errors(tt: Run) -> None:
+    tt("now", "a", at=0.1)
+    tt("now", "b", at=0.2)
+    assert tt("move", "0", ".25", at=0.3)[0] == 0
+    assert "since 14370.2500" in tt(at=0.3)[1]
+    code, _, err = tt("move", "0", ".05", at=0.3)
+    assert code == 1 and "past the cut before" in err
+    code, _, err = tt("move", "0", ".31", at=0.3)
+    assert code == 1 and "has not happened" in err
+    code, _, err = tt("cut", "nonsense", at=0.3)
+    assert code == 1 and "invalid stamp" in err
+    assert tt("merge", "0", at=0.3)[0] == 0
+    assert "since 14370.1000" in tt(at=0.3)[1]
+
+
+def test_export_import_round_trip(tt: Run, tmp_path: Path) -> None:
+    tt("now", "a", at=0.1)
+    tt("now", "b", at=0.2)
+    target = tmp_path / "out" / "record.jsonl"
+    assert tt("export", "-o", str(target), at=0.3)[0] == 0
+    lines = target.read_text().splitlines()
+    assert json.loads(lines[0])["tiki_toki"] == 1
+    code, out, _ = tt("import", "--dry-run", str(target), at=0.3)
+    assert "would import: 0 added, 0 updated, 2 unchanged" in out
+    code, out, _ = tt("export", "--format", "daykeep", "--name", "a", at=0.3)
+    assert out == "14370.1000 - 14370.2000\n"
+    code, _, err = tt("export", "--label", "a", at=0.3)
+    assert code == 2 and "filters apply to --format daykeep" in err
+
+
+def test_broken_daykeep_config_is_a_usage_error(
+    tt: Run, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("DAYKEEP_EPOCH")
+    config = tmp_path / "config" / "daykeep" / "config"
+    config.parent.mkdir(parents=True)
+    config.write_text("epoch = sometime\n")
+    code, _, err = tt("status")
+    assert code == 2 and "config:1: invalid date" in err
+
+
+def test_config_prints_defaults(tt: Run) -> None:
+    code, out, _ = tt("config")
+    assert code == 0 and "grace = .0050" in out

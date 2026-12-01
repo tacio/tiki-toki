@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Tiki-Toki
+Comment=Keeps the stream of your time
+Exec=sh -c 'systemctl --user import-environment DISPLAY XAUTHORITY && systemctl --user restart tiki-toki.service'
+Icon=alarm-symbolic
+NoDisplay=true
+X-MATE-Autostart-enabled=true
+X-GNOME-Autostart-enabled=true

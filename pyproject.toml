@@ -1,0 +1,53 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "tiki-toki"
+version = "0.1.0"
+description = "A local-first keeper of your time stream, counted in daykeep's personal days"
+readme = "README.md"
+requires-python = ">=3.12"
+license = { text = "GPL-3.0-or-later" }
+authors = [{ name = "Tacio Medeiros" }]
+# The core is standard library only. The desktop daemon uses the distribution's
+# PyGObject (python3-gi) with GTK 3, XApp, Wnck and Notify, which is why the
+# installed environment is created with --system-site-packages.
+dependencies = []
+
+[project.scripts]
+tt = "tikitoki.cli:main"
+
+[dependency-groups]
+dev = ["pytest>=8", "ruff>=0.6", "mypy>=1.11"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/tikitoki"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+packages = ["tikitoki"]
+mypy_path = "src"
+
+[[tool.mypy.overrides]]
+module = ["gi", "gi.*"]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = ["tikitoki.desktop.*"]
+# GObject introspection has no type information; the adapters stay thin.
+disallow_any_unimported = false
+warn_return_any = false
+disallow_untyped_calls = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"

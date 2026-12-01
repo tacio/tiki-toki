@@ -1,0 +1,34 @@
+# What Tiki-Toki records
+
+Everything stays on this machine, in `~/.local/share/tiki-toki/` (user-only
+permissions). Tiki-Toki makes no network connections.
+
+## Recorded
+
+- **Marks**: the moments the stream was cut, with the intention and label you
+  typed, whether you were here or away, and what cut it (you, idle, lock,
+  sleep, off, back). Every change to a mark is kept in a history so it can be
+  undone.
+- **Window evidence**: which application had focus, from when to when, and its
+  window title. Set `window_titles = no` in `~/.config/tiki-toki/config` to keep
+  only the application. Nothing is recorded while you are away.
+- **Heartbeat**: the last moment the service was running, so a crash or power
+  loss shows up as time away instead of disappearing.
+
+## Never recorded
+
+Keystrokes, mouse movement, screenshots, clipboard, page contents, URLs, or
+anything typed into other programs. Idle time is read as a single number
+(seconds since your last input), never the input itself.
+
+## Your control
+
+- `tt forget --before DAY` deletes window evidence before a personal day.
+- `tt export --with-evidence` writes everything as JSONL; without the flag,
+  only marks.
+- Removing `~/.local/share/tiki-toki/` removes the whole record.
+  `scripts/install.sh --uninstall` keeps it on purpose.
+- Database migrations first copy the database into `backups/` beside it.
+
+This does not protect against other programs running as your user, root, or
+someone with access to the disk; use full-disk encryption for that.

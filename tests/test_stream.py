@@ -1,0 +1,220 @@
+from __future__ import annotations
+
+import random
+
+import pytest
+
+from tikitoki import entry
+from tikitoki.daykeep import Profile
+from tikitoki.store import Mark, Store, StoreError
+from tikitoki.stream import Slice, Stream, StreamError, build, summarize
+
+
+def tiles(stream: Stream, now: int) -> list[Slice]:
+    """Assert the stream has no gaps or overlaps from its first mark to now."""
+    first = stream.store.first_mark()
+    assert first is not None
+    parts = stream.slices(first.at, now + 1)
+    assert parts[0].start == first.at
+    for before, after in zip(parts, parts[1:], strict=False):
+        assert before.end == after.start
+        assert before.end is not None and before.end > before.start
+    assert parts[-1].end is None
+    return parts
+
+
+def test_now_cuts_and_declares(stream: Stream, day_start: int) -> None:
+    stream.ensure_genesis(day_start)
+    part = stream.now("write report", day_start + 3600)
+    assert (part.start, part.intent, part.label) == (day_start + 3600, "write report", None)
+    assert stream.current().intent == "write report"
+    assert len(tiles(stream, day_start + 4000)) == 2
+
+
+def test_saying_it_just_after_a_cut_amends_instead_of_a_sliver(
+    stream: Stream, day_start: int
+) -> None:
+    stream.ensure_genesis(day_start)
+    stream.now(None, day_start + 100)
+    part = stream.now("  write   report ", day_start + 120)
+    assert (part.start, part.intent) == (day_start + 100, "write report")
+    # Once the slice has an intention, a new one is a real switch.
+    switched = stream.now("email", day_start + 130)
+    assert switched.start == day_start + 130
+    # Too old to amend: a new cut instead.
+    late = stream.now("reading", day_start + 130 + 1000)
+    assert late.start == day_start + 1130
+
+
+def test_same_second_never_makes_an_empty_slice(stream: Stream, day_start: int) -> None:
+    stream.ensure_genesis(day_start)
+    stream.now("a", day_start + 1000)
+    part = stream.now("b", day_start + 1000)
+    assert (part.start, part.intent) == (day_start + 1000, "b")
+    tiles(stream, day_start + 1060)
+
+
+def test_grace_is_point_zero_zero_five(stream: Stream, profile: Profile, day_start: int) -> None:
+    assert stream.settings.grace == profile.parse_duration(".0050") == 432
+    stream.ensure_genesis(day_start)
+    now = day_start + 10_000
+    within = stream.cut(now - profile.parse_duration(".0049"), "started a bit ago", now)
+    assert (within.intent, within.label) == ("started a bit ago", None)
+    past = stream.cut(now - profile.parse_duration(".0051"), "was this", now)
+    assert (past.intent, past.label) == (None, "was this")
+    old = stream.containing(day_start + 10, now)
+    with pytest.raises(StreamError, match="label this one instead"):
+        stream.reword(old, "meant to", now)
+
+
+def test_forgot_to_cut(stream: Stream, profile: Profile, day_start: int) -> None:
+    """Declared at .40, drifted at .45, noticed at .52."""
+    stream.ensure_genesis(day_start)
+    stream.now("write report", day_start + 34560)  # .4000
+    now = day_start + 44928  # .5200
+    outcome = entry.apply(stream, "@.45 browsing", "now", now)
+    assert outcome.keep_open
+    report_slice = stream.back(1)
+    assert (report_slice.intent, report_slice.end) == ("write report", day_start + 38880)
+    drift = stream.current()
+    assert (drift.start, drift.label, drift.intent) == (day_start + 38880, "browsing", None)
+    entry.apply(stream, "write report", "now", now + 30)
+    assert stream.current().intent == "write report"
+    assert stream.current().start == now + 30
+    tiles(stream, now + 60)
+
+
+def test_entry_modes(stream: Stream, day_start: int) -> None:
+    stream.ensure_genesis(day_start)
+    stream.now("work", day_start + 1000)
+    entry.apply(stream, "deep work", "label", day_start + 2000)
+    assert stream.current().label == "deep work"
+    entry.apply(stream, "sleep", "label-prev", day_start + 2000)
+    assert stream.back(1).label == "sleep"
+    earlier = stream.profile.stamp(day_start + 500)
+    entry.apply(stream, f"@{earlier} coffee", "label", day_start + 2000)
+    assert stream.back(1).label == "coffee"
+    with pytest.raises(StreamError):
+        entry.apply(stream, "@ nothing", "now", day_start + 2000)
+    with pytest.raises(StreamError):
+        entry.apply(stream, "  ", "label", day_start + 2000)
+
+
+def test_cut_refuses_future_and_before_the_stream(stream: Stream, day_start: int) -> None:
+    stream.ensure_genesis(day_start)
+    with pytest.raises(StreamError, match="has not happened"):
+        stream.cut(day_start + 500, None, day_start + 100)
+    with pytest.raises(StreamError, match="before the stream began"):
+        stream.cut(day_start - 10, None, day_start + 100)
+
+
+def test_cut_on_an_existing_mark_labels_it(stream: Stream, day_start: int) -> None:
+    stream.ensure_genesis(day_start)
+    stream.now("x", day_start + 1000)
+    part = stream.cut(day_start + 1000, "really y", day_start + 5000)
+    assert (part.intent, part.label) == ("x", "really y")
+
+
+def test_cutting_an_away_slice_keeps_it_away(stream: Stream, day_start: int) -> None:
+    stream.ensure_genesis(day_start)
+    stream.presence(day_start + 100, "away", "idle", day_start + 400)
+    part = stream.cut(day_start + 200, "lunch", day_start + 400)
+    assert (part.presence, part.label, part.intent) == ("away", "lunch", None)
+
+
+def test_merge_move_and_their_limits(stream: Stream, day_start: int) -> None:
+    stream.ensure_genesis(day_start)
+    stream.now("a", day_start + 1000)
+    stream.now("b", day_start + 2000)
+    now = day_start + 3000
+    with pytest.raises(StreamError, match="nothing before it"):
+        stream.merge(stream.containing(day_start, now))
+    b = stream.current()
+    with pytest.raises(StreamError, match="past the cut before"):
+        stream.move(b, day_start + 1000, now)
+    a = stream.back(1)
+    with pytest.raises(StreamError, match="past the cut after"):
+        stream.move(a, day_start + 2000, now)
+    moved = stream.move(a, day_start + 1500, now)
+    assert moved.start == day_start + 1500
+    stream.merge(stream.current())
+    assert stream.current().intent == "a"
+    tiles(stream, now)
+
+
+def test_undo_walks_back_your_changes_only(stream: Stream, day_start: int) -> None:
+    stream.ensure_genesis(day_start)
+    stream.now("a", day_start + 1000)
+    stream.label(stream.current(), "A")
+    stream.presence(day_start + 2000, "away", "idle", day_start + 3000)  # the daemon's
+    assert stream.undo() == 1
+    assert stream.back(1).label is None
+    assert stream.undo() == 1
+    assert stream.current().presence == "away"
+    assert stream.back(1).source == "genesis"
+    with pytest.raises(StoreError, match="nothing to undo"):
+        stream.undo()
+
+
+def test_undo_refuses_when_the_slice_changed_since(
+    stream: Stream, store: Store, day_start: int
+) -> None:
+    stream.ensure_genesis(day_start)
+    part = stream.now("a", day_start + 100)
+    with store.change("import"):
+        store.update_mark(part.mark.id, label="changed elsewhere")
+    with pytest.raises(StoreError, match="changed since"):
+        stream.undo()
+    assert stream.current().label == "changed elsewhere"
+
+
+def test_random_edits_never_leave_a_gap(stream: Stream, day_start: int) -> None:
+    rng = random.Random(14370)
+    stream.ensure_genesis(day_start)
+    now = day_start
+    for _ in range(400):
+        now += rng.randrange(1, 900)
+        operation = rng.choice(["now", "now", "cut", "label", "merge", "move", "undo", "away"])
+        try:
+            if operation == "now":
+                stream.now(rng.choice([None, "a", "b"]), now)
+            elif operation == "cut":
+                stream.cut(rng.randrange(day_start, now + 1), rng.choice([None, "x"]), now)
+            elif operation == "label":
+                stream.label(stream.containing(rng.randrange(day_start, now + 1), now), "y")
+            elif operation == "merge":
+                stream.merge(stream.containing(rng.randrange(day_start, now + 1), now))
+            elif operation == "move":
+                part = stream.containing(rng.randrange(day_start, now + 1), now)
+                stream.move(part, rng.randrange(day_start - 100, now + 1), now)
+            elif operation == "undo":
+                stream.undo()
+            else:
+                stream.presence(now - rng.randrange(0, 600), rng.choice(["here", "away"]),
+                                "idle", now)
+        except (StreamError, StoreError):
+            pass
+        tiles(stream, now)
+
+
+def test_day_view_clips_at_your_boundary(stream: Stream, day_start: int) -> None:
+    stream.ensure_genesis(day_start - 3600)  # began 02:00, the day before's tail
+    stream.now("sleep", day_start - 1800)
+    stream.now("write", day_start + 7300)
+    stream.cut(day_start + 9000, "browsing", day_start + 20000)
+    now = day_start + 20000
+    pieces = stream.day(14370, now)
+    assert pieces[0].start == day_start  # sleep, clipped at 03:00
+    assert sum(piece.length for piece in pieces) == 20000
+    total = summarize(pieces)
+    assert total.here == 20000
+    assert total.intended == 7300 + 1700
+    assert total.labelled_after == 11000
+    assert total.unaccounted == 0
+    assert list(total.names) == ["browsing", "sleep", "write"]
+    assert [p.length for p in stream.day(14369, now)] == [1800, 1800]
+
+
+def test_build_handles_one_mark() -> None:
+    mark = Mark.new(10, "here", "genesis")
+    assert build([mark]) == [Slice(mark, 10, None)]
