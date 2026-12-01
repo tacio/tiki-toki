@@ -10,8 +10,10 @@ permissions). Tiki-Toki makes no network connections.
   sleep, off, back). Every change to a mark is kept in a history so it can be
   undone.
 - **Window evidence**: which application had focus, from when to when, and its
-  window title. Set `window_titles = no` in `~/.config/tiki-toki/config` to keep
-  only the application. Nothing is recorded while you are away.
+  window title. Browsers are the exception: a browser's window title is its
+  active tab's page title, so browsers (listed in `untitled_apps`) are kept by
+  name only. Set `window_titles = no` in `~/.config/tiki-toki/config` to keep
+  only the application for every window. Nothing is recorded while you are away.
 - **Heartbeat**: the last moment the service was running, so a crash or power
   loss shows up as time away instead of disappearing.
 

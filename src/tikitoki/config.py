@@ -14,6 +14,9 @@ from pathlib import Path
 
 from .daykeep import DaykeepError, Profile
 
+# Window classes (as Wnck reports them) of common browsers.
+BROWSERS = "Brave-browser, firefox, Google-chrome, Chromium, Microsoft-edge, Vivaldi-stable, Opera"
+
 DEFAULTS: dict[str, str] = {
     # Idle this long at the machine and the stream is cut as "away" at your last input.
     "away_after": ".0035",
@@ -24,9 +27,12 @@ DEFAULTS: dict[str, str] = {
     "nudges": "yes",
     # Record window titles as evidence (no: record only the application).
     "window_titles": "yes",
+    # Applications whose titles are never kept, even with window_titles = yes.
+    # A browser's title is its active tab's page title.
+    "untitled_apps": BROWSERS,
 }
 
-EXAMPLE = """\
+EXAMPLE = f"""\
 # Tiki-Toki settings. Durations are decimal days of your daykeep day.
 # Epoch and day length come from daykeep's own config, never from here.
 
@@ -42,6 +48,10 @@ nudges = yes
 
 # Keep window titles as evidence; `no` keeps only the application name.
 window_titles = yes
+
+# Applications kept by name only, never with their titles (browsers: tab titles).
+# Comma-separated window classes, any case; `none` keeps every title.
+untitled_apps = {BROWSERS}
 """
 
 
@@ -94,6 +104,7 @@ class Settings:
     nudge_after: int
     nudges: bool
     window_titles: bool
+    untitled_apps: frozenset[str]
 
     @classmethod
     def load(cls, profile: Profile, path: Path | None) -> Settings:
@@ -107,9 +118,22 @@ class Settings:
                 nudge_after=profile.parse_duration(raw["nudge_after"]),
                 nudges=_flag(raw["nudges"]),
                 window_titles=_flag(raw["window_titles"]),
+                untitled_apps=_names(raw["untitled_apps"]),
             )
         except DaykeepError as error:
             raise ConfigError(f"{path}: {error}") from error
+
+    def keeps_title(self, *classes: str | None) -> bool:
+        """Whether a window with these class names may be recorded with its title."""
+        if not self.window_titles:
+            return False
+        return not any(name and name.lower() in self.untitled_apps for name in classes)
+
+
+def _names(value: str) -> frozenset[str]:
+    if value.strip().lower() == "none":
+        return frozenset()
+    return frozenset(name.strip().lower() for name in value.split(",") if name.strip())
 
 
 def _flag(value: str) -> bool:

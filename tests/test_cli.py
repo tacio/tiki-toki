@@ -111,4 +111,4 @@ def test_broken_daykeep_config_is_a_usage_error(
 
 def test_config_prints_defaults(tt: Run) -> None:
     code, out, _ = tt("config")
-    assert code == 0 and "grace = .0050" in out
+    assert code == 0 and "grace = .0050" in out and "untitled_apps = Brave-browser" in out

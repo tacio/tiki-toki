@@ -69,7 +69,7 @@ class Daemon:
         self._heartbeat()
 
         self.idle = XIdle()
-        self.windows = WindowWatcher(self.store, clock.now, self.settings.window_titles)
+        self.windows = WindowWatcher(self.store, clock.now, self.settings)
         self.windows.start()
         self.nudger = Nudger()
         self.tray = Tray(

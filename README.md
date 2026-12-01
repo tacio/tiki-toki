@@ -31,8 +31,8 @@ mark to the next; the last one is still running.
 - **Away** slices start at your last input when you go idle, lock the screen,
   suspend or shut down. They stay unlabelled until you say what they were;
   nothing is inferred.
-- **Window evidence** (application and title of the focused window) is kept
-  apart from what you declare. It shows what a slice looked like and where
+- **Window evidence** (application and title of the focused window; browsers
+  by name only, since their title is the open tab's) is kept apart from what you declare. It shows what a slice looked like and where
   you switched, and never labels anything by itself.
 
 ## Daily use

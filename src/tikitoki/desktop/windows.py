@@ -10,6 +10,7 @@ from typing import Any
 
 from gi.repository import Wnck
 
+from ..config import Settings
 from ..store import Store
 
 LOGGER = logging.getLogger(__name__)
@@ -19,10 +20,10 @@ SLIVER = 2
 
 
 class WindowWatcher:
-    def __init__(self, store: Store, now: Callable[[], int], titles: bool) -> None:
+    def __init__(self, store: Store, now: Callable[[], int], settings: Settings) -> None:
         self.store = store
         self.now = now
-        self.titles = titles
+        self.settings = settings
         self.paused = False
         self.span: int | None = None
         self.span_start = 0
@@ -59,8 +60,9 @@ class WindowWatcher:
         if window.get_pid() == os.getpid():
             # Our own prompt or today's view: you are still on what you were doing.
             return self.identity
-        app = window.get_class_group_name() or window.get_class_instance_name() or "?"
-        title = window.get_name() if self.titles else None
+        group, instance = window.get_class_group_name(), window.get_class_instance_name()
+        app = group or instance or "?"
+        title = window.get_name() if self.settings.keeps_title(group, instance) else None
         return app, title
 
     def observe(self) -> None:
