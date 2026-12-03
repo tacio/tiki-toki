@@ -172,3 +172,17 @@ def test_restart_after_a_crash_during_an_interruption(stream: Stream, day_start:
     presence = Presence(stream, stream.settings)
     presence.start(day_start + 5000, day_start + 1500)
     assert marks(stream)[-1] == (day_start + 1500, "away", "off")
+
+
+def test_restart_in_the_same_second_still_comes_back(stream: Stream, day_start: int) -> None:
+    old = started(stream, day_start)
+    stream.now("write report", day_start + 1000)
+    old.stop(day_start + 2000)  # the service restarts...
+    presence = Presence(stream, stream.settings)
+    presence.start(day_start + 2000, day_start + 2000)  # ...within the same second
+    assert tick(presence, day_start + 2000, 1) is None  # cannot cut here yet
+    assert presence.away
+    returned = tick(presence, day_start + 2002, 1)
+    assert returned is not None and returned.previous_intent == "write report"
+    assert marks(stream)[-1] == (day_start + 2001, "here", "back")
+    assert not presence.away

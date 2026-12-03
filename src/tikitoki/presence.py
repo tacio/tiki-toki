@@ -127,5 +127,7 @@ class Presence:
         previous = self.stream.intent_to_resume()
         mark = self.stream.presence(at, "here", "back", now)
         if mark is None:
+            # The away slice began this very second (say, a restart): retry next tick.
+            self.reasons.add("idle")
             return None
         return Returned(away.start, mark.at - away.start, away.mark.source, previous)
