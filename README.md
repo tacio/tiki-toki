@@ -28,6 +28,11 @@ mark to the next; the last one is still running.
   You can only declare one while the slice is younger than the grace period
   (`.0050`, about 7 minutes); you cannot intend the past.
 - **Label** is what the slice actually was. Add or change it any time.
+- **Interruptions** (a call, someone at the door, the cat) are slices of
+  their own, cut with one key and ended with the same key, which resumes what
+  you were doing. They need no label, so `tt day` can count how often and how
+  long; label one later if you like. Idle time does not turn an interruption
+  into an away slice; locking the screen or suspending still does.
 - **Away** slices start at your last input when you go idle, lock the screen,
   suspend or shut down. They stay unlabelled until you say what they were;
   nothing is inferred.
@@ -47,8 +52,13 @@ Press the hotkey (Ctrl+Alt+Space by default) and type one line:
 | Shift+Enter | label the current slice instead of cutting |
 | Ctrl+Enter | label the previous slice (what was that absence?) |
 
+For an interruption, press Ctrl+Alt+I instead: no typing. Press it again when
+it is over and you are back on what you intended before it. Typing a new
+intention with Ctrl+Alt+Space also ends it.
+
 The panel shows the current slice and how long it has run, like
-`write report .0417` or `away .0123`. Its menu has the same actions, your
+`write report .0417`, `interrupted .0021` or `away .0123`. Its menu has the
+same actions (including *Interrupted* / *Back from interruption*), your
 recent intentions (one click starts one) and today's view.
 
 When you come back after a long absence, a notification offers to label it or
@@ -62,6 +72,7 @@ since 14370.4564  .0417  write report  [intended]
 $ tt now write report        # cut now, with an intention
 $ tt cut .45 browsing        # forgot to cut: it ended at .45
 $ tt label -1 lunch          # label the slice before this one
+$ tt interrupt               # interrupted; again when it is over, to resume
 $ tt undo                    # revert your last change
 $ tt day                     # today: slices, evidence, totals
 $ tt day -1 --hm             # yesterday, in hours and minutes
@@ -69,6 +80,7 @@ $ tt evidence                # focus and switch points of this slice
 $ tt export > record.jsonl   # everything, lossless
 $ tt import record.jsonl     # merge it back (idempotent)
 $ tt export --format daykeep --name lunch | daykeep -s --hm
+$ tt export --format daykeep --presence interrupted   # every interruption, as ranges
 ```
 
 REF, wherever a moment is expected: `14370.4512`, `.4512` (today), `70.45`
@@ -85,11 +97,13 @@ scripts/install.sh --uninstall
 
 It installs `tt` into `~/.local/bin` (an environment that sees the system
 PyGObject), a systemd user service started at login by an autostart entry,
-and a MATE keybinding for `tt prompt` in the first free custom slot:
-Ctrl+Alt+Space, or set `HOTKEY='<Primary><Alt>t'` to choose another. It never
-takes a key that is already bound. (Super combinations do not work on Linux
+and MATE keybindings in the first free custom slots: Ctrl+Alt+Space for
+`tt prompt` and Ctrl+Alt+I for `tt interrupt`. Set
+`HOTKEY='<Primary><Alt>t'` or `INTERRUPT_HOTKEY='Pause'` to choose others. It
+never takes a key that is already bound. (Super combinations do not work on Linux
 Mint while mintmenu holds the Super key.) Your data stays in
-`~/.local/share/tiki-toki`. `tt doctor` checks the pieces.
+`~/.local/share/tiki-toki`; an upgrade that changes its schema first saves a
+copy in `backups/`. `tt doctor` checks the pieces.
 
 Settings live in `~/.config/tiki-toki/config` (`tt config` prints the
 defaults). Epoch and day length always come from daykeep's own config.

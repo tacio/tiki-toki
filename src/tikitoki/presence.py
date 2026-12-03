@@ -4,6 +4,10 @@ Pure logic with no desktop dependencies: the daemon feeds it idle time, lock,
 sleep and heartbeat observations, and it cuts the stream as you leave (at your
 last input) and come back. Time away stays in the stream as an away slice; it
 is never inferred to be anything, only left for you to label.
+
+During an interruption you said where you are, so idle time does not cut it
+into an away slice: a phone call leaves the keyboard alone. Locking the
+screen, suspending or shutting down still do.
 """
 
 from __future__ import annotations
@@ -11,7 +15,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from .config import Settings
-from .stream import Slice, Stream, StreamError
+from .stream import Stream
 
 # Seconds without a tick that mean the daemon was frozen or stopped (suspend, crash).
 GAP = 60
@@ -43,7 +47,7 @@ class Presence:
         """Resume after the daemon (or the machine) was not running."""
         self.stream.ensure_genesis(now)
         current = self.stream.current()
-        if last_alive is not None and now - last_alive > GAP and current.presence == "here":
+        if last_alive is not None and now - last_alive > GAP and current.presence != "away":
             self._leave(last_alive, "off", now)
         if self.stream.current().presence == "away":
             # Coming back is decided by the first input, or the first tick without idle data.
@@ -63,9 +67,9 @@ class Presence:
                 return self._arrive(now, now)
             return None
         self.has_idle = True
-        here = self.stream.current().presence == "here"
+        presence = self.stream.current().presence
         if idle >= self.settings.away_after:
-            if here:
+            if presence == "here":
                 self._leave(now - idle, "idle", now)
             # Only once the stream says away: a cut that cannot be placed yet
             # (the slice began this very second) is retried on the next tick.
@@ -75,8 +79,8 @@ class Presence:
             self.reasons.discard("idle")
             if not self.reasons:
                 return self._arrive(now - idle, now)
-        elif self.reasons and here:
-            # Locked or asleep while the stream says here: an edit, or a cut that had to wait.
+        elif self.reasons and presence != "away":
+            # Locked or asleep while the stream says otherwise: an edit, or a cut that had to wait.
             self._leave(now, "sleep" if "sleep" in self.reasons else "lock", now)
         return None
 
@@ -117,12 +121,11 @@ class Presence:
 
     def _arrive(self, at: int, now: int) -> Returned | None:
         away = self.stream.current()
-        try:
-            before: Slice | None = self.stream.back(1)
-        except StreamError:
-            before = None
-        mark = self.stream.presence(at, "here", "back", now)
-        if mark is None or away.presence != "away":
+        if away.presence != "away":
+            # You already cut (say, into an interruption) before the first tick saw you.
             return None
-        previous = before.intent if before is not None and before.presence == "here" else None
+        previous = self.stream.intent_to_resume()
+        mark = self.stream.presence(at, "here", "back", now)
+        if mark is None:
+            return None
         return Returned(away.start, mark.at - away.start, away.mark.source, previous)

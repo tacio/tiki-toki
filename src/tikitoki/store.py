@@ -20,18 +20,17 @@ from typing import Any
 
 from . import clock
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS meta (
-    key TEXT PRIMARY KEY,
-    value TEXT NOT NULL
-);
+# Where you were during a slice: at the machine, away from it, or pulled off
+# what you were doing by an interruption (a call, someone at the door).
+PRESENCES = ("here", "away", "interrupted")
 
-CREATE TABLE IF NOT EXISTS marks (
+MARKS_TABLE = """
+CREATE TABLE IF NOT EXISTS {name} (
     id TEXT PRIMARY KEY,
     at INTEGER NOT NULL,
-    presence TEXT NOT NULL CHECK (presence IN ('here', 'away')),
+    presence TEXT NOT NULL CHECK (presence IN ('here', 'away', 'interrupted')),
     source TEXT NOT NULL,
     intent TEXT,
     label TEXT,
@@ -40,6 +39,14 @@ CREATE TABLE IF NOT EXISTS marks (
     updated_at INTEGER NOT NULL,
     deleted INTEGER NOT NULL DEFAULT 0
 );
+"""
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS meta (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+""" + MARKS_TABLE.format(name="marks") + """
 CREATE UNIQUE INDEX IF NOT EXISTS marks_live_at ON marks(at) WHERE deleted = 0;
 
 CREATE TABLE IF NOT EXISTS windows (
@@ -179,11 +186,24 @@ class Store:
                 raise StoreError(f"database schema {version} is newer than this tiki-toki")
             if version < SCHEMA_VERSION:
                 self.backup("pre-migration")
-        # Future migrations go here, one `if version == N:` block each.
+        # One `if version == N:` block per migration, each leaving version N + 1.
+        if version == 1:
+            self._allow_interruptions()
+            version = 2
         self.connection.executescript(SCHEMA)
         self.set_meta("schema_version", str(SCHEMA_VERSION))
         if self.get_meta("device_id") is None:
             self.set_meta("device_id", uuid.uuid4().hex)
+
+    def _allow_interruptions(self) -> None:
+        """Schema 1 → 2: widen the presence check. SQLite cannot alter a CHECK, so the
+        table is rebuilt; SCHEMA then recreates its index."""
+        columns = "id, at, presence, source, intent, label, note, created_at, updated_at, deleted"
+        with self.transaction() as connection:
+            connection.execute(MARKS_TABLE.format(name="marks_v2"))
+            connection.execute(f"INSERT INTO marks_v2({columns}) SELECT {columns} FROM marks")
+            connection.execute("DROP TABLE marks")
+            connection.execute("ALTER TABLE marks_v2 RENAME TO marks")
 
     def backup(self, label: str = "manual") -> Path:
         directory = self.path.parent / "backups"

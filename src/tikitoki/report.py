@@ -9,6 +9,7 @@ from .store import Store
 from .stream import Piece, Slice, Stream, summarize
 
 WHAT_WIDTH = 34
+WHERE = {"away": "away", "interrupted": "intr"}
 
 
 def what(part: Slice) -> str:
@@ -25,6 +26,8 @@ def status(stream: Stream, now: int, hm: bool = False) -> str:
     flags = []
     if part.presence == "away":
         flags.append(f"away ({part.mark.source})")
+    elif part.presence == "interrupted":
+        flags.append("interrupted")
     elif part.intent and not part.label:
         flags.append("intended")
     tail = f"  [{', '.join(flags)}]" if flags else ""
@@ -36,6 +39,8 @@ def tray_label(stream: Stream, now: int) -> str:
     length = stream.profile.duration(part.length(now))
     if part.presence == "away":
         return f"away {length}"
+    if part.presence == "interrupted":
+        return f"interrupted {length}"
     name = part.name or "·"
     if len(name) > 24:
         name = name[:23] + "…"
@@ -61,7 +66,7 @@ def day(stream: Stream, number: int, now: int, *, hm: bool = False, apps: bool =
         return "\n".join(lines)
     for piece in pieces:
         part = piece.slice
-        where = "away" if part.presence == "away" else "    "
+        where = WHERE.get(part.presence, "    ")
         detail = part.mark.source if part.presence == "away" else (
             _apps(stream.store, piece) if apps else ""
         )
@@ -72,7 +77,11 @@ def day(stream: Stream, number: int, now: int, *, hm: bool = False, apps: bool =
         )
     total = summarize(pieces)
     lines.append("")
-    lines.append(f"here {fmt(total.here)} · away {fmt(total.away)}")
+    count = total.interruptions
+    lines.append(
+        f"here {fmt(total.here)} · interrupted {fmt(total.interrupted)}"
+        f" ({count} time{'s' if count != 1 else ''}) · away {fmt(total.away)}"
+    )
     lines.append(
         f"  intended {fmt(total.intended)} · labelled after {fmt(total.labelled_after)}"
         f" · unaccounted {fmt(total.unaccounted)} · relabelled {fmt(total.relabelled)}"

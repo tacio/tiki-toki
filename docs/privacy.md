@@ -6,9 +6,9 @@ permissions). Tiki-Toki makes no network connections.
 ## Recorded
 
 - **Marks**: the moments the stream was cut, with the intention and label you
-  typed, whether you were here or away, and what cut it (you, idle, lock,
-  sleep, off, back). Every change to a mark is kept in a history so it can be
-  undone.
+  typed, whether you were here, away or interrupted, and what cut it (you,
+  idle, lock, sleep, off, back). Every change to a mark is kept in a history so
+  it can be undone.
 - **Window evidence**: which application had focus, from when to when, and its
   window title. Browsers are the exception: a browser's window title is its
   active tab's page title, so browsers (listed in `untitled_apps`) are kept by

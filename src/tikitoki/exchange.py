@@ -19,7 +19,7 @@ from typing import Any, TextIO
 
 from . import clock
 from .daykeep import Profile
-from .store import Mark, Store, StoreError
+from .store import PRESENCES, Mark, Store, StoreError
 from .stream import Piece, Stream
 
 FORMAT_VERSION = 1
@@ -153,7 +153,7 @@ def _parse_mark(record: dict[str, Any], where: str) -> Mark:
         )
     except (KeyError, TypeError, ValueError) as error:
         raise ExchangeError(f"{where}: invalid mark ({error})") from error
-    if mark.presence not in ("here", "away") or not mark.id:
+    if mark.presence not in PRESENCES or not mark.id:
         raise ExchangeError(f"{where}: invalid mark")
     return mark
 

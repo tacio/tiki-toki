@@ -3,7 +3,8 @@
 #   scripts/install.sh            preview
 #   scripts/install.sh --apply    install (or upgrade) and start the service
 #   scripts/install.sh --uninstall
-# HOTKEY='<Primary><Alt>t' scripts/install.sh --apply   chooses another hotkey.
+# HOTKEY='<Primary><Alt>t' scripts/install.sh --apply   chooses another prompt hotkey;
+# INTERRUPT_HOTKEY='Pause' does the same for the interruption toggle.
 set -euo pipefail
 
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
@@ -25,18 +26,18 @@ VENV=$DATA_HOME/tiki-toki/venv
 CONFIG=$CONFIG_HOME/tiki-toki/config
 # Ctrl+Alt+Space: on Linux Mint, mintmenu grabs Super, so Super+key combos never arrive.
 HOTKEY=${HOTKEY:-<Primary><Alt>space}
-ACTION="$BIN_HOME/tt prompt"
+INTERRUPT_HOTKEY=${INTERRUPT_HOTKEY:-<Primary><Alt>i}
 KEYS=/org/mate/desktop/keybindings
 STAMP=$(date +%Y%m%d-%H%M%S)
 
 have_dconf() { command -v dconf >/dev/null 2>&1; }
 
-# The custom keybinding slot that already runs `tt prompt`, if any.
+# The custom keybinding slot that already runs `tt COMMAND`, if any.
 our_slot() {
     have_dconf || return 0
-    local slot
+    local slot action="$BIN_HOME/tt $1"
     for slot in $(dconf list "$KEYS/" 2>/dev/null); do
-        if [[ "$(dconf read "$KEYS/${slot}action" 2>/dev/null)" == "'$ACTION'" ]]; then
+        if [[ "$(dconf read "$KEYS/${slot}action" 2>/dev/null)" == "'$action'" ]]; then
             echo "${slot%/}"
             return 0
         fi
@@ -50,9 +51,48 @@ free_slot() {
 }
 
 hotkey_taken() {
-    dconf dump /org/mate/ 2>/dev/null | grep -qF "'$HOTKEY'" && return 0
+    dconf dump /org/mate/ 2>/dev/null | grep -qF "'$1'" && return 0
     # Super+Space is often the keyboard-layout switch (grp:win_space_toggle).
-    [[ "$HOTKEY" == "<Mod4>space" ]] && setxkbmap -query 2>/dev/null | grep -q win_space_toggle
+    [[ "$1" == "<Mod4>space" ]] && setxkbmap -query 2>/dev/null | grep -q win_space_toggle
+}
+
+# preview_hotkey COMMAND KEY
+preview_hotkey() {
+    local slot
+    slot=$(our_slot "$1")
+    if [[ -n "$slot" ]]; then
+        echo "  Hotkey:    $KEYS/$slot already runs tt $1 ($(dconf read "$KEYS/$slot/binding"))"
+    elif have_dconf; then
+        echo "  Hotkey:    $2 → tt $1, in $KEYS/$(free_slot)"
+    else
+        echo "  Hotkey:    dconf not found; bind '$BIN_HOME/tt $1' to a key yourself"
+    fi
+}
+
+# bind_hotkey COMMAND KEY NAME VARIABLE
+bind_hotkey() {
+    local slot
+    slot=$(our_slot "$1")
+    if [[ -n "$slot" ]]; then
+        echo "Hotkey already set: $(dconf read "$KEYS/$slot/binding") runs tt $1"
+    elif hotkey_taken "$2"; then
+        echo "Hotkey $2 is already in use; set $4=… and re-run, or bind '$BIN_HOME/tt $1' yourself"
+    else
+        slot=$(free_slot)
+        dconf write "$KEYS/$slot/name" "'$3'"
+        dconf write "$KEYS/$slot/action" "'$BIN_HOME/tt $1'"
+        dconf write "$KEYS/$slot/binding" "'$2'"
+        echo "Hotkey: $2 runs tt $1 ($KEYS/$slot)"
+    fi
+}
+
+unbind_hotkey() {
+    local slot
+    slot=$(our_slot "$1")
+    if [[ -n "$slot" ]]; then
+        dconf reset -f "$KEYS/$slot/"
+        echo "Removed the tt $1 hotkey ($KEYS/$slot)"
+    fi
 }
 
 preview() {
@@ -62,15 +102,8 @@ preview() {
     echo "  Autostart: $AUTOSTART (starts the service at login with your display)"
     echo "  Config:    $CONFIG (kept if present; defaults go to config.example)"
     echo "  Data:      $DATA_HOME/tiki-toki (created on first run, never replaced)"
-    local slot
-    slot=$(our_slot)
-    if [[ -n "$slot" ]]; then
-        echo "  Hotkey:    $KEYS/$slot already runs tt prompt ($(dconf read "$KEYS/$slot/binding"))"
-    elif have_dconf; then
-        echo "  Hotkey:    $HOTKEY → tt prompt, in $KEYS/$(free_slot)"
-    else
-        echo "  Hotkey:    dconf not found; bind '$ACTION' to a key yourself"
-    fi
+    preview_hotkey prompt "$HOTKEY"
+    preview_hotkey interrupt "$INTERRUPT_HOTKEY"
     echo
     echo "Dry run only. Re-run with --apply to install, or --uninstall to remove."
 }
@@ -112,19 +145,8 @@ apply() {
     fi
 
     if have_dconf; then
-        local slot
-        slot=$(our_slot)
-        if [[ -n "$slot" ]]; then
-            echo "Hotkey already set: $(dconf read "$KEYS/$slot/binding") runs tt prompt"
-        elif hotkey_taken; then
-            echo "Hotkey $HOTKEY is already in use; set HOTKEY=… and re-run, or bind '$ACTION' yourself"
-        else
-            slot=$(free_slot)
-            dconf write "$KEYS/$slot/name" "'Tiki-Toki'"
-            dconf write "$KEYS/$slot/action" "'$ACTION'"
-            dconf write "$KEYS/$slot/binding" "'$HOTKEY'"
-            echo "Hotkey: $HOTKEY runs tt prompt ($KEYS/$slot)"
-        fi
+        bind_hotkey prompt "$HOTKEY" "Tiki-Toki" HOTKEY
+        bind_hotkey interrupt "$INTERRUPT_HOTKEY" "Tiki-Toki interruption" INTERRUPT_HOTKEY
     fi
 
     systemctl --user daemon-reload
@@ -146,12 +168,8 @@ uninstall() {
         rm -f -- "$BIN_HOME/tt"
     fi
     rm -rf -- "$VENV"
-    local slot
-    slot=$(our_slot)
-    if [[ -n "$slot" ]]; then
-        dconf reset -f "$KEYS/$slot/"
-        echo "Removed the hotkey ($KEYS/$slot)"
-    fi
+    unbind_hotkey prompt
+    unbind_hotkey interrupt
     echo "Uninstalled. Your record ($DATA_HOME/tiki-toki) and config ($CONFIG) were kept."
 }
 

@@ -16,7 +16,7 @@ from .config import ConfigError, Paths, Settings
 from .control import Client, ControlError
 from .daykeep import DaykeepError, Profile
 from .exchange import ExchangeError, atomic_write, export_daykeep, export_jsonl, import_jsonl
-from .store import Store, StoreError
+from .store import PRESENCES, Store, StoreError
 from .stream import Piece, Stream, StreamError
 
 PROG = "tt"
@@ -78,6 +78,20 @@ def cmd_cut(app: App, args: argparse.Namespace) -> None:
     app.refresh_daemon()
     kind = "intention" if part.intent else "label" if part.label else "no label"
     print(f"cut at {app.profile.stamp(at)} ({kind}); now {report.status(app.stream, now)}")
+
+
+def cmd_interrupt(app: App, args: argparse.Namespace) -> None:
+    now = clock.now()
+    before = app.stream.current() if app.stream.started() else None
+    part = app.stream.interrupt(now)
+    app.refresh_daemon()
+    if part.presence == "interrupted":
+        print(f"interrupted at {app.profile.stamp(now)}; `tt interrupt` again when it is over")
+        return
+    assert before is not None
+    took = app.profile.duration(before.length(now))
+    back = f"back to {part.intent}" if part.intent else "back"
+    print(f"{back} at {app.profile.stamp(now)}, after an interruption of {took}")
 
 
 def _ref_and_text(app: App, words: list[str], now: int) -> tuple[str | None, str]:
@@ -268,6 +282,11 @@ def parser() -> argparse.ArgumentParser:
     cut.add_argument("text", nargs="*")
     cut.set_defaults(run=cmd_cut)
 
+    interrupt = sub.add_parser(
+        "interrupt", help="start an interruption, or end it and resume (bind this to a hotkey)"
+    )
+    interrupt.set_defaults(run=cmd_interrupt)
+
     label = sub.add_parser("label", help="say what a slice was: [REF] TEXT")
     label.add_argument("words", nargs="+", metavar="[REF] TEXT")
     label.set_defaults(run=cmd_label)
@@ -304,7 +323,7 @@ def parser() -> argparse.ArgumentParser:
     export.add_argument("--label")
     export.add_argument("--intent")
     export.add_argument("--name", help="label, or intention when there is no label")
-    export.add_argument("--presence", choices=("here", "away"))
+    export.add_argument("--presence", choices=PRESENCES)
     export.add_argument("-o", "--output", metavar="FILE")
     export.set_defaults(run=cmd_export)
 

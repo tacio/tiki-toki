@@ -125,3 +125,50 @@ def test_locked_while_the_stream_says_here_is_recut(stream: Stream, day_start: i
     stream.now("over ssh", day_start + 300)  # an edit while the screen is locked
     tick(presence, day_start + 302, 1)
     assert marks(stream)[-1] == (day_start + 302, "away", "lock")
+
+
+def test_idle_does_not_cut_an_interruption(stream: Stream, day_start: int) -> None:
+    presence = started(stream, day_start)
+    stream.now("write report", day_start + 1000)
+    stream.interrupt(day_start + 1100)
+    away_after = stream.settings.away_after
+    assert tick(presence, day_start + 1100 + away_after + 600, away_after + 600) is None
+    assert tick(presence, day_start + 3000, 2) is None
+    assert marks(stream)[-1] == (day_start + 1100, "interrupted", "you")
+    assert not presence.away
+
+
+def test_locking_during_an_interruption_cuts_away_and_offers_to_resume(
+    stream: Stream, day_start: int
+) -> None:
+    presence = started(stream, day_start)
+    stream.now("write report", day_start + 1000)
+    stream.interrupt(day_start + 1100)
+    tick(presence, day_start + 1200, 1)
+    presence.lock(day_start + 1300, True)
+    assert marks(stream)[-1] == (day_start + 1300, "away", "lock")
+    presence.lock(day_start + 2000, False)
+    returned = tick(presence, day_start + 2002, 1)
+    assert returned is not None and returned.previous_intent == "write report"
+
+
+def test_interrupting_before_the_return_tick_is_not_undone(
+    stream: Stream, day_start: int
+) -> None:
+    presence = started(stream, day_start)
+    away_after = stream.settings.away_after
+    tick(presence, day_start + 1000 + away_after, away_after)
+    assert presence.away
+    # Back at the desk, you press the hotkey before the daemon's next tick.
+    stream.interrupt(day_start + 3000)
+    assert tick(presence, day_start + 3001, 1) is None
+    assert marks(stream)[-1] == (day_start + 3000, "interrupted", "you")
+    assert not presence.away
+
+
+def test_restart_after_a_crash_during_an_interruption(stream: Stream, day_start: int) -> None:
+    started(stream, day_start)
+    stream.interrupt(day_start + 1000)
+    presence = Presence(stream, stream.settings)
+    presence.start(day_start + 5000, day_start + 1500)
+    assert marks(stream)[-1] == (day_start + 1500, "away", "off")

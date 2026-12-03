@@ -50,7 +50,7 @@ def test_a_day_from_the_terminal(tt: Run) -> None:
     code, out, _ = tt("day", "--no-apps", at=0.6)
     assert code == 0
     assert "writing ← meant write report" in out
-    assert "here .3000 · away .0000" in out
+    assert "here .3000 · interrupted .0000 (0 times) · away .0000" in out
     assert "intended .0500 · labelled after .1500 · unaccounted .1000" in out
 
     assert tt("undo", at=0.6)[0] == 0
@@ -112,3 +112,16 @@ def test_broken_daykeep_config_is_a_usage_error(
 def test_config_prints_defaults(tt: Run) -> None:
     code, out, _ = tt("config")
     assert code == 0 and "grace = .0050" in out and "untitled_apps = Brave-browser" in out
+
+
+def test_interrupt_from_the_terminal(tt: Run) -> None:
+    tt("now", "write", "report", at=0.4)
+    code, out, _ = tt("interrupt", at=0.5)
+    assert code == 0 and out.startswith("interrupted at 14370.5000")
+    assert "[interrupted]" in tt("status", at=0.505)[1]
+    code, out, _ = tt("interrupt", at=0.51)
+    assert out.startswith("back to write report at 14370.5100, after an interruption of .0100")
+    day = tt("day", at=0.6)[1]
+    assert "intr" in day and "interrupted .0100 (1 time)" in day
+    ranges = tt("export", "--format", "daykeep", "--presence", "interrupted", at=0.6)[1]
+    assert ranges.strip() == "14370.5000 - 14370.5100"

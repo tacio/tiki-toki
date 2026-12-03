@@ -5,6 +5,11 @@ from one mark to the next; the last one is still running. There are no gaps by
 construction. A slice may carry an intention (declared when it starts, only
 while it is younger than the grace period) and a label (what it actually was,
 set at any time). Either may be missing.
+
+An interruption (a call, the cat, someone at the door) is a slice of its own,
+cut with one key and ended with the same key, which resumes what you were
+doing. It needs no label: how often and how long is the point. You can still
+label one later.
 """
 
 from __future__ import annotations
@@ -75,6 +80,8 @@ class Piece:
 class Summary:
     here: int = 0
     away: int = 0
+    interrupted: int = 0
+    interruptions: int = 0  # how many interruptions fall (at least partly) in the view
     intended: int = 0  # here, with an intention
     labelled_after: int = 0  # here, labelled but never intended
     unaccounted: int = 0  # here, neither
@@ -108,6 +115,10 @@ def summarize(pieces: list[Piece]) -> Summary:
             summary.away += length
             if part.name:
                 summary.away_labelled += length
+            continue
+        if part.presence == "interrupted":
+            summary.interrupted += length
+            summary.interruptions += 1
             continue
         summary.here += length
         if part.intent:
@@ -279,6 +290,38 @@ class Stream:
         with self.store.change(actor):
             mark = self.store.update_mark(part.mark.id, at=at)
         return Slice(mark, at, part.end)
+
+    def interrupt(self, now: int, actor: str = "you") -> Slice:
+        """Start an interruption now, or end the one you are in.
+
+        Ending it cuts back to a slice that declares what you were doing before
+        (see `intent_to_resume`); typing a new intention also ends it.
+        """
+        with self.store.change(actor):
+            if not self.started():
+                mark = self.store.insert_mark(Mark.new(now, "interrupted", actor))
+                return Slice(mark, now, None)
+            current = self.current()
+            if current.start >= now:
+                raise StreamError("a slice began this very second; press it again")
+            if current.presence == "interrupted":
+                intent = self.intent_to_resume()
+                mark = self.store.insert_mark(Mark.new(now, "here", actor, intent=intent))
+            else:
+                mark = self.store.insert_mark(Mark.new(now, "interrupted", actor))
+            return Slice(mark, now, None)
+
+    def intent_to_resume(self, lookback: int = 8) -> str | None:
+        """The intention of the slice before the current one, looking past interruptions.
+
+        None if that slice was away or had no intention: after an absence, what
+        you do next is for you to say.
+        """
+        for mark in reversed(self.store.last_marks(lookback)[:-1]):
+            if mark.presence == "interrupted":
+                continue
+            return mark.intent if mark.presence == "here" else None
+        return None
 
     def undo(self) -> int:
         return self.store.undo("you")

@@ -22,6 +22,8 @@ ICON = "alarm-symbolic"
 class TrayActions:
     prompt: Callable[[str, str], None]  # mode, prefill
     start: Callable[[str], None]  # cut now with this intention
+    interrupt: Callable[[], None]  # start an interruption, or end it and resume
+    interrupted: Callable[[], bool]
     today: Callable[[], None]
     toggle_nudges: Callable[[bool], None]
     intents: Callable[[], list[str]]
@@ -84,6 +86,10 @@ class Tray:
         self.header.set_sensitive(False)
         self.menu.append(self.header)
         self.menu.append(Gtk.SeparatorMenuItem())
+        label = "Back from interruption" if self.actions.interrupted() else "Interrupted"
+        interrupt = Gtk.MenuItem(label=label)
+        interrupt.connect("activate", lambda _i: self.actions.interrupt())
+        self.menu.append(interrupt)
         for text, mode, prefill in (
             ("Now…", "now", ""),
             ("Ended earlier…", "now", "@"),

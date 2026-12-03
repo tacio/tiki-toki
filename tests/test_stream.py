@@ -218,3 +218,61 @@ def test_day_view_clips_at_your_boundary(stream: Stream, day_start: int) -> None
 def test_build_handles_one_mark() -> None:
     mark = Mark.new(10, "here", "genesis")
     assert build([mark]) == [Slice(mark, 10, None)]
+
+
+def test_interrupt_toggles_and_resumes_what_you_were_doing(
+    stream: Stream, day_start: int
+) -> None:
+    stream.ensure_genesis(day_start)
+    stream.now("write report", day_start + 1000)
+    pulled = stream.interrupt(day_start + 2000)
+    assert (pulled.start, pulled.presence, pulled.intent) == (day_start + 2000, "interrupted", None)
+    back = stream.interrupt(day_start + 2300)
+    assert (back.start, back.presence, back.intent) == (day_start + 2300, "here", "write report")
+    tiles(stream, day_start + 2400)
+    assert stream.undo() == 1
+    assert stream.current().presence == "interrupted"
+
+
+def test_interruption_ended_by_a_new_intention(stream: Stream, day_start: int) -> None:
+    stream.ensure_genesis(day_start)
+    stream.interrupt(day_start + 1000)
+    part = stream.now("email", day_start + 1100)
+    assert (part.start, part.presence, part.intent) == (day_start + 1100, "here", "email")
+    # Nothing to resume: back from an interruption into an unlabelled slice.
+    stream.interrupt(day_start + 2000)
+    stream.interrupt(day_start + 2100)
+    assert stream.current().intent == "email"
+
+
+def test_resume_looks_past_interruptions_but_not_absences(
+    stream: Stream, day_start: int
+) -> None:
+    stream.ensure_genesis(day_start)
+    stream.now("write report", day_start + 1000)
+    stream.interrupt(day_start + 2000)
+    stream.presence(day_start + 2100, "away", "lock", day_start + 2100)
+    assert stream.intent_to_resume() == "write report"
+    stream.presence(day_start + 3000, "here", "back", day_start + 3000)
+    assert stream.intent_to_resume() is None  # after an absence, say what you do next
+
+
+def test_interrupt_needs_a_second_to_cut(stream: Stream, day_start: int) -> None:
+    stream.ensure_genesis(day_start)
+    stream.now("write report", day_start + 1000)
+    with pytest.raises(StreamError, match="this very second"):
+        stream.interrupt(day_start + 1000)
+
+
+def test_summary_counts_interruptions_apart(stream: Stream, day_start: int) -> None:
+    stream.ensure_genesis(day_start)
+    stream.now("write report", day_start + 1000)
+    stream.interrupt(day_start + 2000)
+    stream.interrupt(day_start + 2300)
+    stream.interrupt(day_start + 4000)
+    stream.label(stream.current(), "cat")
+    stream.interrupt(day_start + 4100)
+    total = summarize(stream.pieces(day_start, day_start + 5000, day_start + 5000))
+    assert (total.interrupted, total.interruptions) == (400, 2)
+    assert total.here + total.interrupted + total.away == 5000
+    assert total.names["cat"] == 100

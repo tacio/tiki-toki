@@ -76,6 +76,8 @@ class Daemon:
             TrayActions(
                 prompt=self.show_prompt,
                 start=self._start,
+                interrupt=self._interrupt,
+                interrupted=self._interrupted,
                 today=self._show_today,
                 toggle_nudges=self._toggle_nudges,
                 intents=lambda: self.store.recent_intents(5),
@@ -222,6 +224,19 @@ class Daemon:
     def _start(self, intent: str) -> None:
         self.stream.now(intent, clock.now())
         self.refresh(rebuild=True)
+
+    def _interrupt(self) -> None:
+        try:
+            self.stream.interrupt(clock.now())
+        except StreamError as error:
+            LOGGER.warning("%s", error)
+        self.refresh(rebuild=True)
+
+    def _interrupted(self) -> bool:
+        try:
+            return self.stream.current().presence == "interrupted"
+        except StreamError:
+            return False
 
     def _show_today(self) -> None:
         if self.today is None:
