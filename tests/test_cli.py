@@ -125,3 +125,12 @@ def test_interrupt_from_the_terminal(tt: Run) -> None:
     assert "intr" in day and "interrupted .0100 (1 time)" in day
     ranges = tt("export", "--format", "daykeep", "--presence", "interrupted", at=0.6)[1]
     assert ranges.strip() == "14370.5000 - 14370.5100"
+
+
+def test_back_to_a_labelled_slice(tt: Run) -> None:
+    tt("now", at=0.4)
+    tt("label", "linkedin", at=0.45)
+    tt("interrupt", at=0.5)
+    code, out, _ = tt("interrupt", at=0.51)
+    assert code == 0 and out.startswith("back to linkedin at 14370.5100")
+    assert "since 14370.5100  .0000  linkedin" in tt(at=0.51)[1]

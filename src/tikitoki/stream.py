@@ -8,8 +8,8 @@ set at any time). Either may be missing.
 
 An interruption (a call, the cat, someone at the door) is a slice of its own,
 cut with one key and ended with the same key, which resumes what you were
-doing. It needs no label: how often and how long is the point. You can still
-label one later.
+doing: the slice after it says what the slice before it said. It needs no
+label: how often and how long is the point. You can still label one later.
 """
 
 from __future__ import annotations
@@ -294,8 +294,9 @@ class Stream:
     def interrupt(self, now: int, actor: str = "you") -> Slice:
         """Start an interruption now, or end the one you are in.
 
-        Ending it cuts back to a slice that declares what you were doing before
-        (see `intent_to_resume`); typing a new intention also ends it.
+        Ending it cuts back to a slice that carries the intention and label of the
+        slice you were in before (see `resumable`); typing a new intention also
+        ends it.
         """
         with self.store.change(actor):
             if not self.started():
@@ -305,23 +306,32 @@ class Stream:
             if current.start >= now:
                 raise StreamError("a slice began this very second; press it again")
             if current.presence == "interrupted":
-                intent = self.intent_to_resume()
-                mark = self.store.insert_mark(Mark.new(now, "here", actor, intent=intent))
+                before = self.resumable()
+                intent = before.intent if before else None
+                label = before.label if before else None
+                mark = self.store.insert_mark(
+                    Mark.new(now, "here", actor, intent=intent, label=label)
+                )
             else:
                 mark = self.store.insert_mark(Mark.new(now, "interrupted", actor))
             return Slice(mark, now, None)
 
-    def intent_to_resume(self, lookback: int = 8) -> str | None:
-        """The intention of the slice before the current one, looking past interruptions.
+    def resumable(self, lookback: int = 8) -> Mark | None:
+        """The slice before the current one, looking past interruptions, if you were here.
 
-        None if that slice was away or had no intention: after an absence, what
-        you do next is for you to say.
+        None if that slice was away: after an absence, what you do next is for
+        you to say.
         """
         for mark in reversed(self.store.last_marks(lookback)[:-1]):
             if mark.presence == "interrupted":
                 continue
-            return mark.intent if mark.presence == "here" else None
+            return mark if mark.presence == "here" else None
         return None
+
+    def intent_to_resume(self) -> str | None:
+        """What the return nudge offers to resume: the intention of `resumable`."""
+        before = self.resumable()
+        return before.intent if before else None
 
     def undo(self) -> int:
         return self.store.undo("you")

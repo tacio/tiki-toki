@@ -30,7 +30,8 @@ mark to the next; the last one is still running.
 - **Label** is what the slice actually was. Add or change it any time.
 - **Interruptions** (a call, someone at the door, the cat) are slices of
   their own, cut with one key and ended with the same key, which resumes what
-  you were doing. They need no label, so `tt day` can count how often and how
+  you were doing: the slice after it gets the intention and label of the one
+  before. They need no label, so `tt day` can count how often and how
   long; label one later if you like. Idle time does not turn an interruption
   into an away slice; locking the screen or suspending still does.
 - **Away** slices start at your last input when you go idle, lock the screen,

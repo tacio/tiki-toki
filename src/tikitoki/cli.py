@@ -90,7 +90,7 @@ def cmd_interrupt(app: App, args: argparse.Namespace) -> None:
         return
     assert before is not None
     took = app.profile.duration(before.length(now))
-    back = f"back to {part.intent}" if part.intent else "back"
+    back = f"back to {part.name}" if part.name else "back"
     print(f"{back} at {app.profile.stamp(now)}, after an interruption of {took}")
 
 

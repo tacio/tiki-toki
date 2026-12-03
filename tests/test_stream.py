@@ -276,3 +276,19 @@ def test_summary_counts_interruptions_apart(stream: Stream, day_start: int) -> N
     assert (total.interrupted, total.interruptions) == (400, 2)
     assert total.here + total.interrupted + total.away == 5000
     assert total.names["cat"] == 100
+
+
+def test_back_from_an_interruption_says_what_the_slice_before_said(
+    stream: Stream, day_start: int
+) -> None:
+    stream.ensure_genesis(day_start)
+    stream.now(None, day_start + 1000)
+    stream.label(stream.current(), "linkedin")  # labelled after, never intended
+    stream.interrupt(day_start + 2000)
+    back = stream.interrupt(day_start + 2300)
+    assert (back.intent, back.label) == (None, "linkedin")
+    stream.now("write report", day_start + 3000)
+    stream.label(stream.current(), "browsing")
+    stream.interrupt(day_start + 4000)
+    back = stream.interrupt(day_start + 4100)
+    assert (back.intent, back.label) == ("write report", "browsing")
