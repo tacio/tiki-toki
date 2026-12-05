@@ -6,9 +6,14 @@ permissions). Tiki-Toki makes no network connections.
 ## Recorded
 
 - **Marks**: the moments the stream was cut, with the intention and label you
-  typed, whether you were here, away or interrupted, and what cut it (you,
-  idle, lock, sleep, off, back). Every change to a mark is kept in a history so
-  it can be undone.
+  typed, its timebox, whether you were here, away or interrupted, and what cut
+  it (you, idle, lock, sleep, off, back). Every change to a mark is kept in a
+  history so it can be undone.
+- **Plans**: the tasks you add to the plan list, their order, timebox, and
+  when you marked them done.
+- **Focus checks**: when you were asked whether an application was part of a
+  slice, the application's name (never a title), the intention, and your answer
+  (yes, no, or none). Set `focus_checks = no` to stop asking and recording them.
 - **Window evidence**: which application had focus, from when to when, and its
   window title. Browsers are the exception: a browser's window title is its
   active tab's page title, so browsers (listed in `untitled_apps`) are kept by
@@ -27,7 +32,7 @@ anything typed into other programs. Idle time is read as a single number
 
 - `tt forget --before DAY` deletes window evidence before a personal day.
 - `tt export --with-evidence` writes everything as JSONL; without the flag,
-  only marks.
+  marks, plans and focus checks, but no window evidence.
 - Removing `~/.local/share/tiki-toki/` removes the whole record.
   `scripts/install.sh --uninstall` keeps it on purpose.
 - Database migrations first copy the database into `backups/` beside it.

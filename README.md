@@ -9,12 +9,12 @@ time, counted in [daykeep](../daykeep)'s personal days.
    labelled or not, and have an intention or not. There are no gaps: every
    moment belongs to exactly one slice.
 2. **Time is personal.** Days, stamps and durations follow your daykeep
-   profile (`~/.config/daykeep/config`): `14370.5390` is a moment, `.0625` is
-   ninety minutes, and a day turns over at your boundary, not at midnight.
+   profile (`~/.config/daykeep/config`): `14370.5390` is a moment, `.05` is
+   a twentieth of your day, and a day turns over at your boundary, not at midnight.
    There are no weeks or months as units.
 3. **Lowest possible attrition.** A user service cuts the stream by itself
    when you leave the machine and come back, and records which window had
-   focus as evidence. You glance at the panel; a hotkey takes one line.
+   focus as evidence. You glance at the panel; one hotkey opens everything else.
 4. **Works where work is done.** This machine first (Linux, X11, MATE).
 5. **Local-first.** One SQLite file, no cloud. Export and import JSONL, or
    export `START - END` ranges that `daykeep -f` sums directly.
@@ -26,7 +26,7 @@ mark to the next; the last one is still running.
 
 - **Intention** is what you said you would do, declared when the slice starts.
   You can only declare one while the slice is younger than the grace period
-  (`.0050`, about 7 minutes); you cannot intend the past.
+  (`.005`); you cannot intend the past.
 - **Label** is what the slice actually was. Add or change it any time.
 - **Interruptions** (a call, someone at the door, the cat) are slices of
   their own, cut with one key and ended with the same key, which resumes what
@@ -35,35 +35,83 @@ mark to the next; the last one is still running.
   long; label one later if you like. Idle time does not turn an interruption
   into an away slice; locking the screen or suspending still does.
 - **Away** slices start at your last input when you go idle, lock the screen,
-  suspend or shut down. They stay unlabelled until you say what they were;
-  nothing is inferred.
+  suspend or shut down. Nothing is inferred about them and nothing asks you
+  about them; label one yourself if you ever want to.
+- **Timeboxes**: an intention comes with how long you mean to give it,
+  pomodoro style (`timebox`, `.02` unless you type `write report ~.04`, or
+  the plan says so). When it is up, a notification and the palette ask
+  what now. Nothing moves on by itself; Esc carries on past the box, and
+  More → Day → Timebox (`tt box +.01`) gives it more time. An interruption
+  pauses the box.
+- **Plans** are what you mean to do, in order, in the plan panel down one
+  side of the screen. A plan never starts by itself: switching is always yours
+  to say (Plan → Enter, or Now, which suggests open plans first). A plan is
+  done only when you tick it.
+- **Asking**: a slice at the machine with no intention gets the palette by
+  itself after `.002`, while you can still declare one. When you settle on an
+  application that is new to an intended slice, a small box asks whether it is
+  part of it. *Yes* holds for the rest of the slice, and after two yeses for the
+  same intention that application is not asked about again (`learn_after`).
+  *No* opens the palette: go back, or say what you are doing now. Unanswered
+  questions go away by themselves and are counted. *Pause asking* (More → Q,
+  or the tray menu) stops all of this for the session.
 - **Window evidence** (application and title of the focused window; browsers
   by name only, since their title is the open tab's) is kept apart from what you declare. It shows what a slice looked like and where
   you switched, and never labels anything by itself.
 
 ## Daily use
 
-Press the hotkey (Ctrl+Alt+Space by default) and type one line:
+Press Ctrl+Alt+Space. The palette opens on *Home*: where you are (the slice,
+its timebox, the plan you are on) and five actions. Press a key, or move with
+the arrows and press Enter, or click. Esc goes back one screen, and closes the
+palette from Home. Each action has exactly one place:
 
-| You type | Enter does |
-|---|---|
-| `write report` | cut now; the new slice intends *write report* |
-| `@.45 browsing` | it ended earlier: cut at `.45`; `.45` → now was *browsing* |
-| `@` | lists the moments focus switched in this slice; arrows and Enter pick one |
-| Shift+Enter | label the current slice instead of cutting |
-| Ctrl+Enter | label the previous slice (what was that absence?) |
+```text
+N  Now…        what you are doing now: write report, or write report ~.04
+               (empty: cut with nothing said); open plans are suggested first
+I  Interrupted / Back from interruption
+A  Away        lock the session and turn the screens off
+P  Plan        your plans, in order
+     A Add…  ·  Enter start now  ·  Space done  ·  Del remove (twice)  ·  Alt+↑↓ move
+M  More
+     D Day      today's slices; ←→ other days, H hours and minutes; on a slice:
+                L Label…  ·  B Timebox…  ·  S Split at… (it ended earlier)
+                J Join with previous  ·  V Move start…  ·  E Evidence
+     U Undo…    shows what it would revert, then asks
+     E Export…  I Import…  F Forget window evidence…
+     C Edit config  ·  R Restart service  ·  K Doctor
+     P Fold plan panel  ·  Q Pause asking
+```
 
-For an interruption, press Ctrl+Alt+I instead: no typing. Press it again when
-it is over and you are back on what you intended before it. Typing a new
-intention with Ctrl+Alt+Space also ends it.
+An interruption is one key, I, with no typing. Press it again when it is over
+and you are back on what you intended before it; saying what you do now (N)
+also ends it. Split at… is how you say a slice ended earlier: type `@` to list
+the moments the focused window switched, pick one, and say what came after.
+Undo reverts your last change to the slices, one change at a time; plans and
+window evidence are not part of it.
 
-The panel shows the current slice and how long it has run, like
-`write report .0417`, `interrupted .0021` or `away .0123`. Its menu has the
-same actions (including *Interrupted* / *Back from interruption*), your
-recent intentions (one click starts one) and today's view.
+Away locks the session (`mate-screensaver-command --lock`, else
+`xdg-screensaver lock` or `loginctl lock-session`) and turns the screens off. The
+lock makes it an away slice, and coming back works like after any lock.
 
-When you come back after a long absence, a notification offers to label it or
-to resume what you intended before you left.
+The panel icon shows the current slice and how long it has run, like
+`write report .0417`, `interrupted .0021` or `away .0123`; with a timebox,
+`write report .0123/.0200`, and once it is over `write report +.0012`. Its
+menu opens the palette and pauses asking.
+
+When you come back, nothing asks where you were: once you have been back a
+moment without saying what you are doing, the palette asks what you are doing now.
+
+### The plan panel
+
+A strip down the side of your primary monitor that is an edge of the whole
+screen (here, the laptop's left edge), so maximised windows leave room for it.
+`panel_monitor = HDMI-1-0` or `panel_side = right` put it elsewhere; on an
+edge between two monitors it floats above windows instead. It is for glancing:
+the slice you are in with the time left in its box, then your plans. You can
+tick one done, select one and press Delete to remove it or Alt+Up/Down to move
+it; you add and start plans in the palette (P). Click its header, or use
+More → Fold plan panel, to fold it to a thin strip that shows only the time left.
 
 ### From the terminal
 
@@ -73,8 +121,13 @@ since 14370.4564  .0417  write report  [intended]
 $ tt now write report        # cut now, with an intention
 $ tt cut .45 browsing        # forgot to cut: it ended at .45
 $ tt label -1 lunch          # label the slice before this one
+$ tt now write report ~.04    # the same, with a timebox
+$ tt box +.01                # more time for this one (box LEN, box none)
+$ tt plan add review PR ~.01 # plan it; tt plan lists, done N, rm N, mv N TO
 $ tt interrupt               # interrupted; again when it is over, to resume
-$ tt undo                    # revert your last change
+$ tt away                    # lock the session and turn the screens off
+$ tt undo --dry-run          # what undo would revert
+$ tt undo                    # revert your last change to the slices
 $ tt day                     # today: slices, evidence, totals
 $ tt day -1 --hm             # yesterday, in hours and minutes
 $ tt evidence                # focus and switch points of this slice
@@ -82,10 +135,11 @@ $ tt export > record.jsonl   # everything, lossless
 $ tt import record.jsonl     # merge it back (idempotent)
 $ tt export --format daykeep --name lunch | daykeep -s --hm
 $ tt export --format daykeep --presence interrupted   # every interruption, as ranges
+$ tt config --edit           # open your config; then `tt restart`
 ```
 
 REF, wherever a moment is expected: `14370.4512`, `.4512` (today), `70.45`
-(most recent day ending in 70), `10:48`, or `-.0104` (that long ago). Where a
+(most recent day ending in 70), `10:48`, or `-.01` (that long ago). Where a
 slice is expected, `0` is the current one and `-1` the one before.
 
 ## Install
@@ -98,16 +152,17 @@ scripts/install.sh --uninstall
 
 It installs `tt` into `~/.local/bin` (an environment that sees the system
 PyGObject), a systemd user service started at login by an autostart entry,
-and MATE keybindings in the first free custom slots: Ctrl+Alt+Space for
-`tt prompt` and Ctrl+Alt+I for `tt interrupt`. Set
-`HOTKEY='<Primary><Alt>t'` or `INTERRUPT_HOTKEY='Pause'` to choose others. It
-never takes a key that is already bound. (Super combinations do not work on Linux
+and one MATE keybinding in the first free custom slot: Ctrl+Alt+Space runs
+`tt prompt`, which opens the palette. Set `HOTKEY='<Primary><Alt>t'` to choose
+another; it never takes a key that is already bound. An upgrade removes the
+Ctrl+Alt+I and Ctrl+Alt+P bindings of earlier versions (both are in the palette
+now). (Super combinations do not work on Linux
 Mint while mintmenu holds the Super key.) Your data stays in
 `~/.local/share/tiki-toki`; an upgrade that changes its schema first saves a
 copy in `backups/`. `tt doctor` checks the pieces.
 
 Settings live in `~/.config/tiki-toki/config` (`tt config` prints the
-defaults). Epoch and day length always come from daykeep's own config.
+defaults; More → Edit config opens it, and More → Restart service applies it). Epoch and day length always come from daykeep's own config.
 
 ## Development
 
