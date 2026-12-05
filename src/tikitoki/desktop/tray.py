@@ -34,8 +34,24 @@ class Tray:
         self.actions = actions
         self.backend: str | None = None
         self.icon: Any = None
-        self.header: Gtk.MenuItem | None = None
+        # The menu is built once and only ever changed in place: removing items
+        # from a menu that may be open frees windows X still has events for, and
+        # GTK segfaults dispatching them.
         self.menu = Gtk.Menu()
+        self.header = Gtk.MenuItem(label=actions.status())
+        self.header.set_sensitive(False)
+        self.menu.append(self.header)
+        self.menu.append(Gtk.SeparatorMenuItem())
+        palette = Gtk.MenuItem(label=f"Open Tiki-Toki ({HOTKEY_LABEL})")
+        palette.connect("activate", lambda _i: actions.open())
+        self.menu.append(palette)
+        self.quiet = Gtk.CheckMenuItem(label="Pause asking")
+        self.quiet.set_active(not actions.asking())
+        self.quiet_handler = self.quiet.connect(
+            "toggled", lambda item: actions.set_asking(not item.get_active())
+        )
+        self.menu.append(self.quiet)
+        self.menu.show_all()
 
     def start(self) -> bool:
         try:
@@ -62,7 +78,6 @@ class Tray:
             except (ImportError, ValueError):
                 LOGGER.warning("no tray library (XApp or Ayatana); the panel icon is off")
                 return False
-        self.rebuild()
         return True
 
     def update(self, label: str, tooltip: str) -> None:
@@ -74,21 +89,8 @@ class Tray:
         else:
             self.icon.set_label(label, "")
             self.icon.set_title(tooltip)
-        if self.header is not None:
-            self.header.set_label(tooltip)
-
-    def rebuild(self) -> None:
-        for child in self.menu.get_children():
-            self.menu.remove(child)
-        self.header = Gtk.MenuItem(label=self.actions.status())
-        self.header.set_sensitive(False)
-        self.menu.append(self.header)
-        self.menu.append(Gtk.SeparatorMenuItem())
-        palette = Gtk.MenuItem(label=f"Open Tiki-Toki ({HOTKEY_LABEL})")
-        palette.connect("activate", lambda _i: self.actions.open())
-        self.menu.append(palette)
-        quiet = Gtk.CheckMenuItem(label="Pause asking")
-        quiet.set_active(not self.actions.asking())
-        quiet.connect("toggled", lambda item: self.actions.set_asking(not item.get_active()))
-        self.menu.append(quiet)
-        self.menu.show_all()
+        self.header.set_label(tooltip)
+        paused = not self.actions.asking()
+        if self.quiet.get_active() != paused:
+            with self.quiet.handler_block(self.quiet_handler):
+                self.quiet.set_active(paused)

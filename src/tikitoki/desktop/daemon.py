@@ -60,7 +60,6 @@ class Daemon:
         self.timed_up: set[tuple[str, int]] = set()  # (mark, box) already told it is up
         self.palette: Palette | None = None
         self.panel: Panel | None = None
-        self.seen: tuple[str, int] | None = None
         self.server: socket.socket | None = None
         self.lock: IO[str] | None = None
 
@@ -261,11 +260,6 @@ class Daemon:
         except StreamError:
             label = "·"
         self.tray.update(label, self._status_text())
-        last = self.store.last_marks(1)
-        seen = (last[0].id, last[0].updated_at) if last else None
-        if rebuild or seen != self.seen:
-            self.seen = seen
-            self.tray.rebuild()
         if self.panel is not None:
             self.panel.update(now, rebuild)
         return True
