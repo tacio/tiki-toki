@@ -43,7 +43,7 @@ def test_jsonl_round_trip_is_lossless(stream: Stream, tmp_path: Path, day_start:
     populate(stream, day_start)
     lines = exported(stream.store, stream)
     header = json.loads(lines[0])
-    assert header["tiki_toki"] == 2
+    assert header["tiki_toki"] == 3
     assert header["daykeep"] == {"epoch": "1987-07-28T06:00:00Z", "day_length": 86400}
     assert any(json.loads(line).get("deleted") for line in lines[1:])
 
@@ -141,14 +141,19 @@ def test_plans_and_checks_travel_with_the_record(
     store.add_plan("email", None)
     store.update_plan(plan.id, done_at=day_start + 2000)
     store.add_check(day_start + 1500, "m", "write report", "firefox", "no")
+    store.add_check(day_start + 1600, "m", "email", "Mate-terminal", "yes", window=77)
+    span = store.open_span(day_start + 1600, "Mate-terminal", "~", window=77)
+    store.extend_span(span, day_start + 1700)
     lines = exported(store, stream)
+    assert any('"window": 77' in line and '"kind": "check"' in line for line in lines)
+    assert any('"window": 77' in line and '"kind": "window"' in line for line in lines)
     assert {json.loads(line).get("kind") for line in lines[1:]} == {
         "mark", "plan", "check", "window"
     }
 
     copy = Store(tmp_path / "copy.sqlite3")
     result = import_jsonl(copy, lines)
-    assert (result.plans, result.checks) == (2, 1)
+    assert (result.plans, result.checks) == (2, 2)
     assert exported(copy, stream)[1:] == lines[1:]
     again = import_jsonl(copy, lines)
     assert (again.plans, again.checks) == (0, 0)

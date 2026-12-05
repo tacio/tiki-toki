@@ -19,7 +19,7 @@ from enum import Enum
 from pathlib import Path
 from typing import Any, Protocol
 
-from . import actions, ops, report, suggest
+from . import actions, juggle, ops, report, suggest
 from .config import ConfigError, Paths
 from .daykeep import DaykeepError
 from .exchange import ExchangeError, atomic_write
@@ -488,10 +488,13 @@ class Menu:
             part = ops.now(self.stream, text, self.now())
             return self._done(f"now: {part.intent or 'nothing said'}")
 
+        doing = juggle.parts(self.stream.juggled(self.now())[0])
         return self.push(TextFrame(
-            "What are you doing now?", grammar="what you are doing  ~LEN for its timebox "
-            "(empty: cut with nothing said)", submit=submit,
-            offers=lambda text: suggest.names(self.stream.store, text, plans_first=True),
+            "What are you doing now?", grammar="what you are doing  ~LEN for its timebox  ·  "
+            "+ name juggles one more, - name drops one  (empty: cut with nothing said)",
+            submit=submit,
+            offers=lambda text: suggest.names(self.stream.store, text, plans_first=True,
+                                              doing=doing),
         ))
 
     def do_interrupt(self) -> Reply:

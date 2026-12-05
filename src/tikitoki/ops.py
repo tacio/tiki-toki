@@ -16,7 +16,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import entry, report
+from . import entry, juggle, report
 from .config import EXAMPLE, Paths
 from .daykeep import DaykeepError
 from .exchange import ImportReport, atomic_write, export_daykeep, export_jsonl, import_jsonl
@@ -48,13 +48,21 @@ def status(stream: Stream, now: int, hm: bool = False) -> str:
 
 
 def now(stream: Stream, text: str, at: int) -> Slice:
-    """Cut now, with an optional intention and its timebox: `write report ~.04`."""
+    """Cut now, with an optional intention and its timebox: `write report ~.04`.
+
+    `+ name` adds an intention to what you are doing and `- name` drops one (a
+    juggle); `a & b` declares several at once.
+    """
     intent, box = entry.split_box(text, stream.profile)
     if box is not None and box.add:
         raise UsageError("~+ extends the current slice: use `tt box +LEN`")
     if box is not None and not clean(intent):
         raise UsageError("a timebox goes with an intention; `tt box LEN` sets this slice's")
-    return stream.now(intent or None, at, planned=DEFAULT_BOX if box is None else box.seconds)
+    planned = DEFAULT_BOX if box is None else box.seconds
+    changing = juggle.change(intent)
+    if changing is not None:
+        return stream.juggle(*changing, at, planned=planned)
+    return stream.now(intent or None, at, planned=planned)
 
 
 def box(stream: Stream, length: str | None, at: int) -> str:

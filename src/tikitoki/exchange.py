@@ -23,8 +23,8 @@ from .daykeep import Profile
 from .store import CHECK_ANSWERS, PRESENCES, Check, Mark, Plan, Store, StoreError
 from .stream import Piece, Stream
 
-FORMAT_VERSION = 2
-READABLE_VERSIONS = (1, 2)
+FORMAT_VERSION = 3  # 3: window ids on window spans and focus checks (juggles)
+READABLE_VERSIONS = (1, 2, 3)
 FAR_PAST = -(2**62)
 FAR_FUTURE = 2**62
 
@@ -142,6 +142,7 @@ def export_jsonl(
             "intent": check.intent,
             "app": check.app,
             "answer": check.answer,
+            "window": check.window,
         }
         out.write(json.dumps(line, ensure_ascii=False) + "\n")
         count += 1
@@ -153,6 +154,7 @@ def export_jsonl(
                 "end": iso(span.end),
                 "app": span.app,
                 "title": span.title,
+                "window": span.window,
             }
             out.write(json.dumps(line, ensure_ascii=False) + "\n")
             count += 1
@@ -228,6 +230,7 @@ def _parse_check(record: dict[str, Any], where: str) -> Check:
             intent=record.get("intent") or None,
             app=str(record["app"]),
             answer=str(record["answer"]),
+            window=_int_or_none(record.get("window")),
         )
     except (KeyError, TypeError, ValueError) as error:
         raise ExchangeError(f"{where}: invalid check ({error})") from error
@@ -265,8 +268,9 @@ def import_jsonl(
                         added = store.add_span(
                             from_iso(str(record["start"])), from_iso(str(record["end"])),
                             str(record["app"]), record.get("title") or None,
+                            _int_or_none(record.get("window")),
                         )
-                    except (KeyError, TypeError) as error:
+                    except (KeyError, TypeError, ValueError) as error:
                         raise ExchangeError(f"{where}: invalid window") from error
                     report.windows += int(added)
                 elif kind == "plan":

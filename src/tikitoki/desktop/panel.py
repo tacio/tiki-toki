@@ -21,7 +21,7 @@ gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
 from gi.repository import Gdk, GLib, Gtk, Pango  # noqa: E402
 
-from .. import clock  # noqa: E402
+from .. import clock, report  # noqa: E402
 from ..actions import HOTKEY_LABEL  # noqa: E402
 from ..plan import PlanList  # noqa: E402
 from ..store import Plan  # noqa: E402
@@ -59,6 +59,8 @@ class Panel:
         self.folded = self.store.get_meta("panel_folded") == "yes"
         self.shown: list[Plan] = []
         self.seen: tuple[Any, ...] | None = None
+        # In a juggle, the intention of the focused window (the daemon keeps it).
+        self.focus: str | None = None
         self.edge: strut.Edge | None = None
         self.geometry: tuple[int, int, int, int] = (0, 0, WIDTH, 600)  # x, y, w, h of monitor
 
@@ -203,7 +205,9 @@ class Panel:
             self.folded_label.set_text("·")
             return
         duration = self.profile.duration
-        name = part.name or ("away" if part.presence == "away" else "·")
+        name = report.short_name(part, self.focus) if part.name else (
+            "away" if part.presence == "away" else "·"
+        )
         if part.presence == "interrupted":
             name = "interrupted"
         left = part.left(now) if part.presence == "here" else None
@@ -220,10 +224,12 @@ class Panel:
         self.now_label.set_text(line)
         self.folded_label.set_text(short)
         shown = self.plans.shown(now)
-        seen = (tuple((p.id, p.updated_at) for p in shown), part.intent)
+        # In a juggle the plan you are on is the one of the focused window, if any.
+        on = self.focus or part.intent
+        seen = (tuple((p.id, p.updated_at) for p in shown), on)
         if rebuild or seen != self.seen:
             self.seen = seen
-            self._fill(shown, part.intent)
+            self._fill(shown, on)
 
     def _fill(self, shown: list[Plan], intent: str | None) -> None:
         selected = self.list.get_selected_row()

@@ -27,7 +27,7 @@ from gi.repository import Gdk, GLib, Gtk  # noqa: E402
 from .. import clock, control, report  # noqa: E402
 from ..config import Paths, Settings  # noqa: E402
 from ..daykeep import Profile  # noqa: E402
-from ..focus import Checker  # noqa: E402
+from ..focus import Checker, Question  # noqa: E402
 from ..presence import Presence, Returned  # noqa: E402
 from ..store import Store  # noqa: E402
 from ..stream import Stream, StreamError  # noqa: E402
@@ -213,13 +213,22 @@ class Daemon:
             self.store.set_meta("last_alive", str(now))
         self._after_presence(returned)
 
-    def _settled(self, app: str) -> None:
-        """You settled on an application: ask whether it is part of this slice."""
-        if not self.asking_on or self.presence.away or not self.stream.started():
+    def _settled(self, app: str, window: int | None, new_app: bool) -> None:
+        """You settled on a window: ask whether it is part of this slice (in a juggle,
+        which of its intentions it is for)."""
+        if self.presence.away or not self.stream.started():
             return
         part = self.stream.current()
-        question = self.checker.question(part, app)
+        juggling = len(part.intents) > 1
+        if juggling:
+            self.refresh()  # the panel and tray show the intention of this window
+        if not self.asking_on or not (juggling or new_app):
+            return
+        question = self.checker.question(part, app, window)
         if question is None:
+            return
+        if question.choices:
+            self._ask_which(question)
             return
         check = self.store.add_check(clock.now(), question.mark_id, question.intent, app)
 
@@ -233,6 +242,26 @@ class Daemon:
                 )
 
         self.asker.ask(app, question.intent, answered)
+
+    def _ask_which(self, question: Question) -> None:
+        """Which intention of the juggle is this window for? A yes binds it."""
+        app = question.app
+        check = self.store.add_check(
+            clock.now(), question.mark_id, question.intent, app, window=question.window
+        )
+
+        def answered(answer: str, name: str | None) -> None:
+            self.store.answer_check(check, answer, name)
+            LOGGER.info("focus check: %s in %s: %s %s", app, question.intent, answer, name or "")
+            if answer == "no":
+                self.show_palette(
+                    reason=(f"{app} is none of “{question.intent}”",
+                            "Esc: go back to them  ·  N: what you are doing now "
+                            "(+ name adds it)"),
+                )
+            self.refresh()
+
+        self.asker.ask_which(app, question.choices, answered)
 
     def _after_presence(self, returned: Returned | None) -> None:
         if self.presence.away:
@@ -253,14 +282,24 @@ class Daemon:
         except StreamError as error:
             return str(error)
 
+    def _focus(self) -> str | None:
+        """In a juggle, the intention the focused window is bound to."""
+        focused = self.windows.focused() if hasattr(self, "windows") else None
+        if focused is None or not self.stream.started():
+            return None
+        return self.checker.focus(self.stream.current(), *focused)
+
     def refresh(self, rebuild: bool = False) -> bool:
         now = clock.now()
+        focus = None
         try:
-            label = report.tray_label(self.stream, now)
+            focus = self._focus()
+            label = report.tray_label(self.stream, now, focus)
         except StreamError:
             label = "·"
         self.tray.update(label, self._status_text())
         if self.panel is not None:
+            self.panel.focus = focus
             self.panel.update(now, rebuild)
         return True
 
@@ -289,6 +328,8 @@ class Daemon:
     def changed(self) -> None:
         self._after_presence(None)
         self.refresh(rebuild=True)
+        if self.stream.started() and len(self.stream.current().intents) > 1:
+            self.windows.recheck()  # a juggle may have begun: is this window bound?
 
     def asking(self) -> bool:
         return self.asking_on

@@ -2,9 +2,10 @@
 
 It opens in the middle of the screen like the palette, and takes focus so you
 answer it there and then: Y (yes), N (no: then say what you are doing now), or
-Esc to leave it unanswered. Keys pressed in the first moment after it opens are
-ignored, so a word you were typing cannot answer it. Unanswered, it goes away
-by itself after a while.
+Esc to leave it unanswered. In a juggle it asks which intention the window is
+for instead: 1, 2, … (one per intention), N for neither, or Esc. Keys pressed
+in the first moment after it opens are ignored, so a word you were typing
+cannot answer it. Unanswered, it goes away by itself after a while.
 """
 
 from __future__ import annotations
@@ -29,10 +30,15 @@ CSS = b"""
 """
 
 
+# What a button or key answers: (answer, the intention it names in a juggle).
+Answer = tuple[str, str | None]
+
+
 class Asker:
     def __init__(self) -> None:
         self.timer: int | None = None
-        self.answer: Callable[[str], None] | None = None
+        self.answer: Callable[[str, str | None], None] | None = None
+        self.keys: dict[int, Answer] = {}
         self.shown_at = 0.0
 
         provider = Gtk.CssProvider()
@@ -60,33 +66,74 @@ class Asker:
         self.question.set_line_wrap(True)
         self.question.set_max_width_chars(60)
         self.question.get_style_context().add_class("tt-ask-question")
-        buttons = Gtk.Box(spacing=6)
-        yes = Gtk.Button(label="Yes, it is")
-        no = Gtk.Button(label="No…")
-        for button in (yes, no):
-            button.set_can_focus(False)  # Enter or Space must not answer by accident
-        yes.connect("clicked", lambda _b: self._answered("yes"))
-        no.connect("clicked", lambda _b: self._answered("no"))
-        buttons.pack_end(no, False, False, 0)
-        buttons.pack_end(yes, False, False, 0)
-        hint = Gtk.Label(
-            label="Y: yes  ·  N: no, then say what you are doing now  ·  Esc", xalign=0
-        )
-        hint.get_style_context().add_class("tt-ask-hint")
-        for widget in (self.title, self.question, buttons, hint):
+        self.buttons = Gtk.Box(spacing=6)
+        self.hint = Gtk.Label(xalign=0)
+        self.hint.get_style_context().add_class("tt-ask-hint")
+        for widget in (self.title, self.question, self.buttons, self.hint):
             box.pack_start(widget, False, False, 0)
         self.window.add(box)
 
     def ask(self, app: str, intent: str, answer: Callable[[str], None]) -> None:
-        """Ask about `app`; `answer` gets yes, no, or none (no answer in time, or Esc).
+        """Ask about `app`; `answer` gets yes, no, or none (no answer in time, or Esc)."""
+        self._show(
+            app, f"Is this part of “{intent}”?",
+            [(Gdk.KEY_y, "Yes, it is", ("yes", None)), (Gdk.KEY_n, "No…", ("no", None))],
+            "Y: yes  ·  N: no, then say what you are doing now  ·  Esc",
+            lambda said, _name: answer(said),
+        )
 
-        A new question replaces one still waiting, which counts as not answered.
-        """
+    def ask_which(
+        self, app: str, choices: tuple[str, ...], answer: Callable[[str, str | None], None]
+    ) -> None:
+        """In a juggle: which of `choices` is this window for? `answer` gets
+        (yes, the intention), (no, None) for neither, or (none, None)."""
+        options: list[tuple[int, str, Answer]] = [
+            (Gdk.KEY_1 + index, f"{index + 1}  {name}", ("yes", name))
+            for index, name in enumerate(choices[:9])
+        ]
+        options.append((Gdk.KEY_n, "Neither…", ("no", None)))
+        last = min(len(choices), 9)
+        self._show(
+            app, "Which of these is this window for?", options,
+            f"1–{last}: that one, for as long as you juggle it  ·  "
+            "N: neither, then say what you are doing now  ·  Esc",
+            answer,
+        )
+
+    def _show(
+        self,
+        app: str,
+        question: str,
+        options: list[tuple[int, str, Answer]],
+        hint: str,
+        answer: Callable[[str, str | None], None],
+    ) -> None:
+        """A new question replaces one still waiting, which counts as not answered."""
         if self.answer is not None:
             self._answered("none")
         self.answer = answer
+        self.keys = {key: said for key, _label, said in options}
         self.title.set_markup(f"<b>{GLib.markup_escape_text(app)}</b>")
-        self.question.set_text(f"Is this part of “{intent}”?")
+        self.question.set_text(question)
+        self.hint.set_text(hint)
+        for child in self.buttons.get_children():
+            self.buttons.remove(child)
+        # A row of buttons, or a column once there are more than fit beside each other.
+        many = len(options) > 3
+        self.buttons.set_orientation(
+            Gtk.Orientation.VERTICAL if many else Gtk.Orientation.HORIZONTAL
+        )
+        for _key, label, said in options if many else reversed(options):
+            button = Gtk.Button(label=label)
+            button.set_can_focus(False)  # Enter or Space must not answer by accident
+            if many:
+                child = button.get_child()
+                if isinstance(child, Gtk.Label):
+                    child.set_xalign(0)
+            button.connect("clicked", lambda _b, said=said: self._answered(*said))
+            (self.buttons.pack_start if many else self.buttons.pack_end)(
+                button, False, False, 0
+            )
         self.window.show_all()
         self.shown_at = time.monotonic()
         gdk_window = self.window.get_window()
@@ -100,10 +147,10 @@ class Asker:
         if time.monotonic() - self.shown_at < SETTLE_KEYS:
             return True  # still the tail of what you were typing elsewhere
         key = Gdk.keyval_to_lower(event.keyval)
-        if key == Gdk.KEY_y:
-            self._answered("yes")
-        elif key == Gdk.KEY_n:
-            self._answered("no")
+        if Gdk.KEY_KP_1 <= key <= Gdk.KEY_KP_9:
+            key = Gdk.KEY_1 + key - Gdk.KEY_KP_1
+        if key in self.keys:
+            self._answered(*self.keys[key])
         elif key == Gdk.KEY_Escape:
             self._answered("none")
         return True  # nothing typed here goes anywhere else
@@ -117,11 +164,11 @@ class Asker:
         self._answered("none")
         return GLib.SOURCE_REMOVE
 
-    def _answered(self, answer: str) -> None:
+    def _answered(self, answer: str, name: str | None = None) -> None:
         if self.timer is not None:
             GLib.source_remove(self.timer)
             self.timer = None
         callback, self.answer = self.answer, None
         self.window.hide()
         if callback is not None:
-            callback(answer)
+            callback(answer, name)

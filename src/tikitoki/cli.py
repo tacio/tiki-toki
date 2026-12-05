@@ -269,7 +269,12 @@ def parser() -> argparse.ArgumentParser:
     status.add_argument("--hm", action="store_true", help="hours and minutes")
     status.set_defaults(run=cmd_status)
 
-    now = sub.add_parser("now", help="cut now; optionally say what you are about to do")
+    now = sub.add_parser(
+        "now", help="cut now; optionally say what you are about to do",
+        description="`tt now write report ~.04` declares an intention and its timebox; "
+        "`tt now + review PR` juggles one more with what you are doing, "
+        "`tt now - review PR` drops one, `tt now 'a & b'` declares several.",
+    )
     now.add_argument(
         "intent", nargs="*", help="your intention for the new slice; end with ~LEN for its timebox"
     )

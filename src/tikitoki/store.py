@@ -20,7 +20,7 @@ from typing import Any
 
 from . import clock
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 # Where you were during a slice: at the machine, away from it, or pulled off
 # what you were doing by an interruption (a call, someone at the door).
@@ -55,7 +55,8 @@ CREATE TABLE IF NOT EXISTS windows (
     start INTEGER NOT NULL,
     end INTEGER NOT NULL,
     app TEXT NOT NULL,
-    title TEXT
+    title TEXT,
+    window INTEGER
 );
 CREATE INDEX IF NOT EXISTS windows_start ON windows(start);
 
@@ -89,10 +90,12 @@ CREATE TABLE IF NOT EXISTS checks (
     mark_id TEXT NOT NULL,
     intent TEXT,
     app TEXT NOT NULL,
-    answer TEXT NOT NULL CHECK (answer IN ('yes', 'no', 'none'))
+    answer TEXT NOT NULL CHECK (answer IN ('yes', 'no', 'none')),
+    window INTEGER
 );
 CREATE INDEX IF NOT EXISTS checks_at ON checks(at);
 CREATE INDEX IF NOT EXISTS checks_mark ON checks(mark_id);
+CREATE INDEX IF NOT EXISTS checks_window ON checks(window) WHERE window IS NOT NULL;
 """
 
 # Fields that describe a slice; timestamps of the edit itself are bookkeeping.
@@ -168,6 +171,7 @@ class Span:
     end: int
     app: str
     title: str | None
+    window: int | None = None  # the X window id, so windows of one application differ
 
 
 def _optional(value: Any) -> str | None:
@@ -202,6 +206,7 @@ class Check:
     intent: str | None
     app: str
     answer: str  # yes, no, or none (not answered)
+    window: int | None = None  # in a juggle: the window asked about, bound by a yes
 
 
 CHECK_ANSWERS = ("yes", "no", "none")
@@ -223,7 +228,10 @@ def _row_plan(row: sqlite3.Row) -> Plan:
 
 
 def _row_check(row: sqlite3.Row) -> Check:
-    return Check(row["id"], row["at"], row["mark_id"], row["intent"], row["app"], row["answer"])
+    return Check(
+        row["id"], row["at"], row["mark_id"], row["intent"], row["app"], row["answer"],
+        row["window"],
+    )
 
 
 class Store:
@@ -267,6 +275,9 @@ class Store:
         if version == 2:
             self._add_timeboxes()
             version = 3
+        if version == 3:
+            self._add_window_ids()
+            version = 4
         self.connection.executescript(SCHEMA)
         self.set_meta("schema_version", str(SCHEMA_VERSION))
         if self.get_meta("device_id") is None:
@@ -289,6 +300,15 @@ class Store:
         columns = {row[1] for row in self.connection.execute("PRAGMA table_info(marks)")}
         if "planned" not in columns:
             self.connection.execute("ALTER TABLE marks ADD COLUMN planned INTEGER")
+
+    def _add_window_ids(self) -> None:
+        """Schema 3 → 4: window spans and focus checks know which window (juggles).
+
+        Schema 1 and 2 have no checks table yet; SCHEMA creates it with the column."""
+        for table in ("windows", "checks"):
+            columns = {row[1] for row in self.connection.execute(f"PRAGMA table_info({table})")}
+            if columns and "window" not in columns:
+                self.connection.execute(f"ALTER TABLE {table} ADD COLUMN window INTEGER")
 
     def backup(self, label: str = "manual") -> Path:
         directory = self.path.parent / "backups"
@@ -530,10 +550,12 @@ class Store:
 
     # -- window evidence -----------------------------------------------------------
 
-    def open_span(self, start: int, app: str, title: str | None) -> int:
+    def open_span(
+        self, start: int, app: str, title: str | None, window: int | None = None
+    ) -> int:
         cursor = self.connection.execute(
-            "INSERT INTO windows(start, end, app, title) VALUES (?, ?, ?, ?)",
-            (start, start, app, title),
+            "INSERT INTO windows(start, end, app, title, window) VALUES (?, ?, ?, ?, ?)",
+            (start, start, app, title, window),
         )
         return int(cursor.lastrowid or 0)
 
@@ -542,10 +564,13 @@ class Store:
             "UPDATE windows SET end = MAX(end, ?) WHERE id = ?", (end, span_id)
         )
 
-    def retitle_span(self, span_id: int, app: str, title: str | None) -> None:
+    def retitle_span(
+        self, span_id: int, app: str, title: str | None, window: int | None = None
+    ) -> None:
         """Rewrite a span that lasted only moments instead of keeping a sliver."""
         self.connection.execute(
-            "UPDATE windows SET app = ?, title = ? WHERE id = ?", (app, title, span_id)
+            "UPDATE windows SET app = ?, title = ?, window = ? WHERE id = ?",
+            (app, title, window, span_id),
         )
 
     def spans(self, start: int, end: int) -> list[Span]:
@@ -553,9 +578,13 @@ class Store:
             "SELECT * FROM windows WHERE end > ? AND start < ? ORDER BY start, id",
             (start, end),
         ).fetchall()
-        return [Span(r["id"], r["start"], r["end"], r["app"], r["title"]) for r in rows]
+        return [
+            Span(r["id"], r["start"], r["end"], r["app"], r["title"], r["window"]) for r in rows
+        ]
 
-    def add_span(self, start: int, end: int, app: str, title: str | None) -> bool:
+    def add_span(
+        self, start: int, end: int, app: str, title: str | None, window: int | None = None
+    ) -> bool:
         """Add an imported span unless the same observation is already stored."""
         exists = self.connection.execute(
             "SELECT 1 FROM windows WHERE start = ? AND app = ? AND title IS ?",
@@ -564,8 +593,8 @@ class Store:
         if exists:
             return False
         self.connection.execute(
-            "INSERT INTO windows(start, end, app, title) VALUES (?, ?, ?, ?)",
-            (start, end, app, title),
+            "INSERT INTO windows(start, end, app, title, window) VALUES (?, ?, ?, ?, ?)",
+            (start, end, app, title, window),
         )
         return True
 
@@ -641,20 +670,26 @@ class Store:
     # -- focus checks -----------------------------------------------------------
 
     def add_check(
-        self, at: int, mark_id: str, intent: str | None, app: str, answer: str = "none"
+        self, at: int, mark_id: str, intent: str | None, app: str, answer: str = "none",
+        window: int | None = None,
     ) -> int:
         if answer not in CHECK_ANSWERS:
             raise StoreError(f"invalid answer {answer!r}")
         cursor = self.connection.execute(
-            "INSERT INTO checks(at, mark_id, intent, app, answer) VALUES (?, ?, ?, ?, ?)",
-            (at, mark_id, intent, app, answer),
+            "INSERT INTO checks(at, mark_id, intent, app, answer, window) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            (at, mark_id, intent, app, answer, window),
         )
         return int(cursor.lastrowid or 0)
 
-    def answer_check(self, check_id: int, answer: str) -> None:
+    def answer_check(self, check_id: int, answer: str, intent: str | None = None) -> None:
+        """Record the answer; in a juggle, a yes names the intention (`intent`)."""
         if answer not in CHECK_ANSWERS:
             raise StoreError(f"invalid answer {answer!r}")
-        self.connection.execute("UPDATE checks SET answer = ? WHERE id = ?", (answer, check_id))
+        self.connection.execute(
+            "UPDATE checks SET answer = ?, intent = COALESCE(?, intent) WHERE id = ?",
+            (answer, intent, check_id),
+        )
 
     def checks(self, start: int, end: int) -> list[Check]:
         rows = self.connection.execute(
@@ -668,14 +703,23 @@ class Store:
         ).fetchall()
         return [_row_check(row) for row in rows]
 
-    def confirmations(self, intent: str, app: str) -> int:
-        """How often you said `app` was part of a slice with this intention."""
+    def confirmations(self, intent: str, app: str, before: int = 2**62) -> int:
+        """How often (before `before`) you said `app` was part of this intention."""
         row = self.connection.execute(
             "SELECT COUNT(*) FROM checks WHERE answer = 'yes' AND app = ? "
-            "AND lower(intent) = lower(?)",
-            (app, intent),
+            "AND lower(intent) = lower(?) AND at < ?",
+            (app, intent, before),
         ).fetchone()
         return int(row[0])
+
+    def bindings(self, window: int, app: str, before: int) -> list[str]:
+        """The intentions you said this window was for (before `before`), newest first."""
+        rows = self.connection.execute(
+            "SELECT intent FROM checks WHERE window = ? AND app = ? AND answer = 'yes' "
+            "AND intent IS NOT NULL AND at < ? ORDER BY at DESC, id DESC",
+            (window, app, before),
+        ).fetchall()
+        return [str(row[0]) for row in rows]
 
     def add_imported_check(self, check: Check) -> bool:
         """Add an imported check unless the same question is already stored."""
@@ -684,5 +728,7 @@ class Store:
         ).fetchone()
         if exists:
             return False
-        self.add_check(check.at, check.mark_id, check.intent, check.app, check.answer)
+        self.add_check(
+            check.at, check.mark_id, check.intent, check.app, check.answer, check.window
+        )
         return True

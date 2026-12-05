@@ -43,6 +43,18 @@ mark to the next; the last one is still running.
   what now. Nothing moves on by itself; Esc carries on past the box, and
   More → Day → Timebox (`tt box +.01`) gives it more time. An interruption
   pauses the box.
+- **Juggles** are for multi-tasking: while one thing compiles or generates,
+  you work on another. A slice can intend several things at once,
+  `write report & review PR`. In Now, `+ review PR` adds one to what you are
+  doing and `- review PR` drops one, any number of them; each is one cut, and
+  the timebox carries on (a fresh one if it was over). Switching between
+  their windows then cuts nothing: the first time you settle on a window, a
+  small box asks which intention it is for (1, 2, …, or N for neither), and
+  that answer holds for as long as you juggle it. An application you confirmed
+  `learn_after` times for just one of them is not asked about. `tt day` splits
+  a juggle by the windows you bound, `write report .0250 · review PR .0110 ·
+  shared .0040`; time in windows bound to none of them is shared. Only a
+  spaced ` & ` separates: `Q&A prep` is one intention.
 - **Plans** are what you mean to do, in order, in the plan panel down one
   side of the screen. A plan never starts by itself: switching is always yours
   to say (Plan → Enter, or Now, which suggests open plans first). A plan is
@@ -68,7 +80,8 @@ palette from Home. Each action has exactly one place:
 
 ```text
 N  Now…        what you are doing now: write report, or write report ~.04
-               (empty: cut with nothing said); open plans are suggested first
+               (empty: cut with nothing said); open plans are suggested first.
+               + review PR juggles one more, - review PR drops one
 I  Interrupted / Back from interruption
 A  Away        lock the session and turn the screens off
 P  Plan        your plans, in order
@@ -96,7 +109,9 @@ lock makes it an away slice, and coming back works like after any lock.
 
 The panel icon shows the current slice and how long it has run, like
 `write report .0417`, `interrupted .0021` or `away .0123`; with a timebox,
-`write report .0123/.0200`, and once it is over `write report +.0012`. Its
+`write report .0123/.0200`, and once it is over `write report +.0012`. In a
+juggle it shows the intention of the window you are in and how many others,
+`review PR (+1) .0123/.0200`, and the plan panel marks that one's plan. Its
 menu opens the palette and pauses asking.
 
 When you come back, nothing asks where you were: once you have been back a
@@ -122,6 +137,8 @@ $ tt now write report        # cut now, with an intention
 $ tt cut .45 browsing        # forgot to cut: it ended at .45
 $ tt label -1 lunch          # label the slice before this one
 $ tt now write report ~.04    # the same, with a timebox
+$ tt now + review PR         # juggle one more (tt now - review PR drops it)
+$ tt now 'build & docs'      # several at once (quote the &)
 $ tt box +.01                # more time for this one (box LEN, box none)
 $ tt plan add review PR ~.01 # plan it; tt plan lists, done N, rm N, mv N TO
 $ tt interrupt               # interrupted; again when it is over, to resume

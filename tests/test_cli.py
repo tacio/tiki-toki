@@ -90,7 +90,7 @@ def test_export_import_round_trip(tt: Run, tmp_path: Path) -> None:
     target = tmp_path / "out" / "record.jsonl"
     assert tt("export", "-o", str(target), at=0.3)[0] == 0
     lines = target.read_text().splitlines()
-    assert json.loads(lines[0])["tiki_toki"] == 2
+    assert json.loads(lines[0])["tiki_toki"] == 3
     code, out, _ = tt("import", "--dry-run", str(target), at=0.3)
     assert "would import: 0 added, 0 updated, 2 unchanged" in out
     code, out, _ = tt("export", "--format", "daykeep", "--name", "a", at=0.3)

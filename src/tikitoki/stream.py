@@ -15,14 +15,20 @@ An intention may carry a timebox, how long you meant to give it (pomodoro
 style; `settings.timebox` unless you say otherwise). When it is up you are
 asked what now; the stream never moves on by itself. An interruption pauses
 the box: the slice that resumes gets what was left of it.
+
+A slice may intend several things at once, a juggle (see `juggle`):
+`write report & review PR`. `+ name` and `- name` change what you juggle with
+one cut, and the box carries on.
 """
 
 from __future__ import annotations
 
 import re
 from collections import defaultdict
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
+from . import juggle
 from .config import Settings
 from .daykeep import Profile
 from .store import Mark, Store
@@ -56,6 +62,11 @@ class Slice:
     @property
     def intent(self) -> str | None:
         return self.mark.intent
+
+    @property
+    def intents(self) -> tuple[str, ...]:
+        """The intentions of this slice: several in a juggle, one, or none."""
+        return juggle.parts(self.mark.intent)
 
     @property
     def label(self) -> str | None:
@@ -126,12 +137,21 @@ def build(marks: list[Mark]) -> list[Slice]:
     ]
 
 
-def summarize(pieces: list[Piece]) -> Summary:
+def summarize(
+    pieces: list[Piece],
+    divide: Callable[[Piece], list[tuple[str | None, int]]] = lambda piece: [],
+) -> Summary:
+    """Totals of the pieces. `divide` splits a juggle's time by name (None: shared,
+    kept under the juggle's own name); a labelled slice counts under its label."""
     summary = Summary()
     names: dict[str, int] = defaultdict(int)
     for piece in pieces:
         part, length = piece.slice, piece.length
-        if part.name:
+        divided = divide(piece) if part.name and not part.label else []
+        for name, seconds in divided:
+            if seconds:
+                names[name or part.name or ""] += seconds
+        if part.name and not divided:
             names[part.name] += length
         if part.presence == "away":
             summary.away += length
@@ -243,7 +263,7 @@ class Stream:
         planned: int | None | _Default = DEFAULT_BOX,
     ) -> Slice:
         """Cut the stream now and, optionally, declare what the new slice is for."""
-        intent = clean(intent)
+        intent = juggle.normal(clean(intent))
         box = self.box(intent, planned)
         with self.store.change(actor):
             if not self.started():
@@ -273,6 +293,56 @@ class Stream:
                 Mark.new(now, "here", actor, intent=intent, planned=box)
             )
             return Slice(mark, now, None)
+
+    def juggled(self, now: int) -> tuple[str | None, int | None]:
+        """What `+ name` and `- name` change: the intention you are on (the one an
+        interruption would resume) and what is left of its box, if it has one."""
+        if not self.started():
+            return None, None
+        current = self.current()
+        if current.presence == "here":
+            return current.intent, current.left(now)
+        before = self._resumable_slice() if current.presence == "interrupted" else None
+        if before is None or before.end is None:
+            return None, None
+        return before.intent, before.left(before.end)
+
+    def juggle(
+        self,
+        sign: str,
+        names: str,
+        now: int,
+        actor: str = "you",
+        planned: int | None | _Default = DEFAULT_BOX,
+    ) -> Slice:
+        """Add (`+`) or drop (`-`) intentions from what you are doing, with one cut.
+
+        The box carries on: the new slice gets what was left of it (a fresh box
+        if it was over), unless `planned` says otherwise.
+        """
+        changing = juggle.parts(clean(names))
+        if not changing:
+            raise StreamError("say what to add (+ name) or drop (- name)")
+        base, left = self.juggled(now)
+        doing = list(juggle.parts(base))
+        for name in changing:
+            found = juggle.find(doing, name)
+            if sign == "+":
+                if found is not None:
+                    raise StreamError(f"you are already on “{found}”")
+                doing.append(name)
+            elif sign == "-":
+                if found is None:
+                    among = ", ".join(f"“{n}”" for n in doing) or "nothing"
+                    raise StreamError(f"“{name}” is not something you are on ({among})")
+                doing.remove(found)
+            else:
+                raise StreamError(f"unknown change {sign!r}")
+        if not doing:
+            raise StreamError("that is all you are doing: say what you do now instead")
+        if isinstance(planned, _Default) and base is not None:
+            planned = left if left is None or left > 0 else self.settings.timebox
+        return self.now(juggle.join(doing), now, actor, planned)
 
     def set_box(self, part: Slice, planned: int | None, actor: str = "you") -> Slice:
         """Give a slice a timebox, change it, or (None) take it away."""
@@ -337,7 +407,7 @@ class Stream:
             raise StreamError(
                 "an intention is declared when a slice starts; label this one instead"
             )
-        intent_text = clean(intent)
+        intent_text = juggle.normal(clean(intent))
         planned = part.planned
         if part.intent is None and planned is None:
             planned = self.box(intent_text, DEFAULT_BOX)

@@ -13,9 +13,11 @@ permissions). Tiki-Toki makes no network connections.
   when you marked them done.
 - **Focus checks**: when you were asked whether an application was part of a
   slice, the application's name (never a title), the intention, and your answer
-  (yes, no, or none). Set `focus_checks = no` to stop asking and recording them.
-- **Window evidence**: which application had focus, from when to when, and its
-  window title. Browsers are the exception: a browser's window title is its
+  (yes, no, or none). In a juggle, also the window's X id and the intention you
+  said the window was for. Set `focus_checks = no` to stop asking and recording them.
+- **Window evidence**: which application had focus, from when to when, its
+  window title, and its X window id (a number that tells two windows of the
+  same application apart while they are open). Browsers are the exception: a browser's window title is its
   active tab's page title, so browsers (listed in `untitled_apps`) are kept by
   name only. Set `window_titles = no` in `~/.config/tiki-toki/config` to keep
   only the application for every window. Nothing is recorded while you are away.

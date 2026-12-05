@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from . import evidence
+from . import evidence, juggle
 from .store import Check, Store
 from .stream import Piece, Slice, Stream, summarize
 
@@ -16,6 +16,14 @@ def what(part: Slice) -> str:
     """`write report`, `browsing ← meant write report`, or `·` for nothing said."""
     if part.label and part.intent and part.label != part.intent:
         return f"{part.label} ← meant {part.intent}"
+    return part.name or "·"
+
+
+def short_name(part: Slice, focus: str | None = None) -> str:
+    """The slice's name; in a juggle with a focused intention, `that one (+N)`."""
+    count = len(part.intents)
+    if focus and count > 1 and not part.label:
+        return f"{focus} (+{count - 1})"
     return part.name or "·"
 
 
@@ -44,14 +52,16 @@ def fmt_box(stream: Stream, planned: int, left: int, hm: bool = False) -> str:
     return f"box {fmt(planned)}, {fmt(left)} left"
 
 
-def tray_label(stream: Stream, now: int) -> str:
+def tray_label(stream: Stream, now: int, focus: str | None = None) -> str:
+    """`write report .0123/.0200`; in a juggle, the focused window's intention
+    (`focus`) and how many others: `review PR (+1) .0123/.0200`."""
     part = stream.current()
     length = stream.profile.duration(part.length(now))
     if part.presence == "away":
         return f"away {length}"
     if part.presence == "interrupted":
         return f"interrupted {length}"
-    name = part.name or "·"
+    name = short_name(part, focus)
     if len(name) > 24:
         name = name[:23] + "…"
     left = part.left(now)
@@ -60,6 +70,22 @@ def tray_label(stream: Stream, now: int) -> str:
             return f"{name} +{stream.profile.duration(-left)}"
         return f"{name} {length}/{stream.profile.duration(part.planned or 0)}"
     return f"{name} {length}"
+
+
+def shares(stream: Stream, piece: Piece) -> list[tuple[str | None, int]]:
+    """A juggle's time per intention from the windows you bound, then (None, shared);
+    empty for any other slice."""
+    part = piece.slice
+    if part.presence != "here" or len(part.intents) < 2:
+        return []
+    return juggle.split(stream.store, stream.settings, part.intent, piece.start, piece.end)
+
+
+def _shares(stream: Stream, piece: Piece, fmt: Callable[[int], str]) -> str:
+    return " · ".join(
+        f"{name or 'shared'} {fmt(seconds)}"
+        for name, seconds in shares(stream, piece) if seconds or name is None
+    )
 
 
 def _apps(store: Store, piece: Piece) -> str:
@@ -83,9 +109,12 @@ def day_line(stream: Stream, piece: Piece, now: int, *, hm: bool = False,
     fmt: Callable[[int], str] = profile.hm if hm else profile.duration
     part = piece.slice
     where = WHERE.get(part.presence, "    ")
-    detail = part.mark.source if part.presence == "away" else (
-        _apps(stream.store, piece) if apps else ""
-    )
+    if part.presence == "away":
+        detail = part.mark.source
+    elif len(part.intents) > 1 and part.presence == "here":
+        detail = _shares(stream, piece, fmt)  # a juggle: how it split between its intentions
+    else:
+        detail = _apps(stream.store, piece) if apps else ""
     running = " …" if part.end is None and piece.end == now else ""
     boxed = part.planned is not None and part.presence == "here"
     planned = f"/{fmt(part.planned or 0)}" if boxed else ""
@@ -99,7 +128,7 @@ def day_totals(stream: Stream, number: int, pieces: list[Piece], *,
                hm: bool = False) -> list[str]:
     profile = stream.profile
     fmt: Callable[[int], str] = profile.hm if hm else profile.duration
-    total = summarize(pieces)
+    total = summarize(pieces, lambda piece: shares(stream, piece))
     count = total.interruptions
     lines = [
         f"here {fmt(total.here)} · interrupted {fmt(total.interrupted)}"
@@ -155,7 +184,10 @@ def evidence_view(stream: Stream, part: Slice, now: int) -> str:
         lines.append(focus_line(checks) + ":")
         said = {"yes": "part of it", "no": "not part of it", "none": "unanswered"}
         for check in checks:
-            lines.append(f"  @{profile.stamp(check.at)}  {check.app}: {said[check.answer]}")
+            answer = said[check.answer]
+            if check.window is not None and check.answer == "yes":
+                answer = f"for “{check.intent}”"  # a juggle's window, bound
+            lines.append(f"  @{profile.stamp(check.at)}  {check.app}: {answer}")
     points = evidence.switch_points(spans, part.start, end)
     if points:
         lines.append("switch points (newest first):")

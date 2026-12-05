@@ -36,7 +36,7 @@ def test_schema_1_learns_interruptions_and_keeps_everything(tmp_path: Path) -> N
 
     store = Store(path)
     try:
-        assert store.get_meta("schema_version") == "3"
+        assert store.get_meta("schema_version") == "4"
         assert store.get_meta("device_id") == "abc"
         assert [(m.id, m.at, m.presence, m.intent, m.label) for m in store.live_marks()] == [
             ("m1", 100, "here", "write report", None),
@@ -52,6 +52,44 @@ def test_schema_1_learns_interruptions_and_keeps_everything(tmp_path: Path) -> N
     Store(path).close()  # reopening a current database changes nothing
 
 
+SCHEMA_3 = """
+CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE windows (
+    id INTEGER PRIMARY KEY, start INTEGER NOT NULL, end INTEGER NOT NULL,
+    app TEXT NOT NULL, title TEXT
+);
+CREATE TABLE checks (
+    id INTEGER PRIMARY KEY, at INTEGER NOT NULL, mark_id TEXT NOT NULL, intent TEXT,
+    app TEXT NOT NULL, answer TEXT NOT NULL CHECK (answer IN ('yes', 'no', 'none'))
+);
+INSERT INTO meta VALUES ('schema_version', '3'), ('device_id', 'abc');
+INSERT INTO windows(start, end, app, title) VALUES (100, 200, 'Code', 'a.py');
+INSERT INTO checks(at, mark_id, intent, app, answer) VALUES (150, 'm1', 'x', 'Code', 'yes');
+"""
+
+
+def test_schema_3_learns_window_ids_and_keeps_evidence(tmp_path: Path) -> None:
+    path = tmp_path / "tiki-toki.sqlite3"
+    old = sqlite3.connect(path)
+    old.executescript(SCHEMA_3)
+    old.close()
+
+    store = Store(path)
+    try:
+        assert store.get_meta("schema_version") == "4"
+        assert [(s.app, s.title, s.window) for s in store.spans(0, 1000)] == [
+            ("Code", "a.py", None)
+        ]
+        assert [(c.intent, c.window) for c in store.checks(0, 1000)] == [("x", None)]
+        assert list((tmp_path / "backups").glob("*pre-migration*"))
+        store.open_span(300, "Code", "b.py", window=42)
+        store.add_check(310, "m2", "y", "Code", "yes", window=42)
+        assert store.spans(0, 1000)[-1].window == 42
+        assert store.bindings(42, "Code", 1000) == ["y"]
+    finally:
+        store.close()
+
+
 SCHEMA_2 = SCHEMA_1.replace("('here', 'away')", "('here', 'away', 'interrupted')").replace(
     "('schema_version', '1')", "('schema_version', '2')"
 )
@@ -65,7 +103,7 @@ def test_schema_2_learns_timeboxes_plans_and_checks(tmp_path: Path) -> None:
 
     store = Store(path)
     try:
-        assert store.get_meta("schema_version") == "3"
+        assert store.get_meta("schema_version") == "4"
         assert [(m.id, m.intent, m.planned) for m in store.live_marks()] == [
             ("m1", "write report", None),
             ("m2", None, None),
