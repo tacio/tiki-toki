@@ -3,7 +3,8 @@
 JSONL carries every mark (tombstones included) with the moment in UTC, so it
 does not depend on any daykeep epoch; the stamp is there for human eyes. Import
 merges by mark id, the most recent edit winning, so the same file can be
-imported twice and two copies of the record can be merged.
+imported twice and two copies of the record can be merged. Plans merge the same
+way by id; focus checks, like window spans, are observations added once.
 """
 
 from __future__ import annotations
@@ -19,10 +20,11 @@ from typing import Any, TextIO
 
 from . import clock
 from .daykeep import Profile
-from .store import PRESENCES, Mark, Store, StoreError
+from .store import CHECK_ANSWERS, PRESENCES, Check, Mark, Plan, Store, StoreError
 from .stream import Piece, Stream
 
-FORMAT_VERSION = 1
+FORMAT_VERSION = 2
+READABLE_VERSIONS = (1, 2)
 FAR_PAST = -(2**62)
 FAR_FUTURE = 2**62
 
@@ -79,6 +81,21 @@ def _mark_line(mark: Mark, profile: Profile) -> dict[str, Any]:
         "created_at": mark.created_at,
         "updated_at": mark.updated_at,
         "deleted": mark.deleted,
+        "planned": mark.planned,
+    }
+
+
+def _plan_line(plan: Plan) -> dict[str, Any]:
+    return {
+        "kind": "plan",
+        "id": plan.id,
+        "text": plan.text,
+        "planned": plan.planned,
+        "position": plan.position,
+        "created_at": plan.created_at,
+        "updated_at": plan.updated_at,
+        "done_at": plan.done_at,
+        "deleted": plan.deleted,
     }
 
 
@@ -91,7 +108,11 @@ def export_jsonl(
     end: int | None = None,
     evidence: bool = False,
 ) -> int:
-    """Write the header, then marks (and window spans); return the number of records."""
+    """Write the header, then marks, plans and focus checks (and window spans).
+
+    Returns the number of records. Plans are not tied to a moment, so every one
+    is written whatever the range.
+    """
     low = FAR_PAST if start is None else start
     high = FAR_FUTURE if end is None else end
     header = {
@@ -110,6 +131,20 @@ def export_jsonl(
     for mark in marks:
         out.write(json.dumps(_mark_line(mark, profile), ensure_ascii=False) + "\n")
     count = len(marks)
+    for plan in store.all_plans():
+        out.write(json.dumps(_plan_line(plan), ensure_ascii=False) + "\n")
+        count += 1
+    for check in store.checks(low, high):
+        line = {
+            "kind": "check",
+            "at": iso(check.at),
+            "mark_id": check.mark_id,
+            "intent": check.intent,
+            "app": check.app,
+            "answer": check.answer,
+        }
+        out.write(json.dumps(line, ensure_ascii=False) + "\n")
+        count += 1
     if evidence:
         for span in store.spans(low, high):
             line = {
@@ -131,6 +166,8 @@ class ImportReport:
     unchanged: int = 0
     conflicts: int = 0
     windows: int = 0
+    plans: int = 0
+    checks: int = 0
 
 
 class _DryRun(Exception):
@@ -150,12 +187,53 @@ def _parse_mark(record: dict[str, Any], where: str) -> Mark:
             created_at=int(record.get("created_at", 0)),
             updated_at=int(record.get("updated_at", 0)),
             deleted=bool(record.get("deleted", False)),
+            planned=_int_or_none(record.get("planned")),
         )
     except (KeyError, TypeError, ValueError) as error:
         raise ExchangeError(f"{where}: invalid mark ({error})") from error
     if mark.presence not in PRESENCES or not mark.id:
         raise ExchangeError(f"{where}: invalid mark")
     return mark
+
+
+def _int_or_none(value: Any) -> int | None:
+    return None if value is None else int(value)
+
+
+def _parse_plan(record: dict[str, Any], where: str) -> Plan:
+    try:
+        plan = Plan(
+            id=str(record["id"]),
+            text=str(record["text"]),
+            planned=_int_or_none(record.get("planned")),
+            position=float(record["position"]),
+            created_at=int(record.get("created_at", 0)),
+            updated_at=int(record.get("updated_at", 0)),
+            done_at=_int_or_none(record.get("done_at")),
+            deleted=bool(record.get("deleted", False)),
+        )
+    except (KeyError, TypeError, ValueError) as error:
+        raise ExchangeError(f"{where}: invalid plan ({error})") from error
+    if not plan.id or not plan.text:
+        raise ExchangeError(f"{where}: invalid plan")
+    return plan
+
+
+def _parse_check(record: dict[str, Any], where: str) -> Check:
+    try:
+        check = Check(
+            id=0,
+            at=from_iso(str(record["at"])),
+            mark_id=str(record["mark_id"]),
+            intent=record.get("intent") or None,
+            app=str(record["app"]),
+            answer=str(record["answer"]),
+        )
+    except (KeyError, TypeError, ValueError) as error:
+        raise ExchangeError(f"{where}: invalid check ({error})") from error
+    if check.answer not in CHECK_ANSWERS:
+        raise ExchangeError(f"{where}: invalid check answer")
+    return check
 
 
 def import_jsonl(
@@ -174,7 +252,7 @@ def import_jsonl(
         if not isinstance(value, dict):
             raise ExchangeError(f"{where}: expected an object")
         records.append((where, value))
-    if not records or records[0][1].get("tiki_toki") != FORMAT_VERSION:
+    if not records or records[0][1].get("tiki_toki") not in READABLE_VERSIONS:
         raise ExchangeError(f"{name}: not a tiki-toki export (version {FORMAT_VERSION})")
     try:
         with store.change("import"):
@@ -191,6 +269,10 @@ def import_jsonl(
                     except (KeyError, TypeError) as error:
                         raise ExchangeError(f"{where}: invalid window") from error
                     report.windows += int(added)
+                elif kind == "plan":
+                    report.plans += _merge_plan(store, _parse_plan(record, where))
+                elif kind == "check":
+                    report.checks += int(store.add_imported_check(_parse_check(record, where)))
                 else:
                     raise ExchangeError(f"{where}: unknown record kind {kind!r}")
             if dry_run:
@@ -198,6 +280,15 @@ def import_jsonl(
     except _DryRun:
         pass
     return report
+
+
+def _merge_plan(store: Store, incoming: Plan) -> int:
+    """Store a plan unless ours is the same or more recent; 1 if it changed anything."""
+    local = store.get_plan(incoming.id)
+    if local is not None and (local == incoming or incoming.updated_at <= local.updated_at):
+        return 0
+    store.put_plan(incoming)
+    return 1
 
 
 def _merge_mark(store: Store, incoming: Mark, report: ImportReport) -> None:

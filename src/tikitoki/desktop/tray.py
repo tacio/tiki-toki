@@ -1,7 +1,8 @@
-"""The panel icon: the current slice and how long it has run, plus a menu.
+"""The panel icon: the current slice and how long it has run, plus a small menu.
 
-Linux Mint's panel shows XApp status icons with their label; elsewhere an
-Ayatana indicator is used.
+Everything you do goes through the palette; the menu only opens it and pauses
+asking. Linux Mint's panel shows XApp status icons with their label; elsewhere
+an Ayatana indicator is used.
 """
 
 from __future__ import annotations
@@ -14,21 +15,18 @@ from typing import Any
 import gi
 from gi.repository import Gtk
 
+from ..actions import HOTKEY_LABEL
+
 LOGGER = logging.getLogger(__name__)
 ICON = "alarm-symbolic"
 
 
 @dataclass
 class TrayActions:
-    prompt: Callable[[str, str], None]  # mode, prefill
-    start: Callable[[str], None]  # cut now with this intention
-    interrupt: Callable[[], None]  # start an interruption, or end it and resume
-    interrupted: Callable[[], bool]
-    today: Callable[[], None]
-    toggle_nudges: Callable[[bool], None]
-    intents: Callable[[], list[str]]
+    open: Callable[[], None]  # the palette
     status: Callable[[], str]
-    nudges: Callable[[], bool]
+    asking: Callable[[], bool]  # opens the palette when a slice is blank or its box is up
+    set_asking: Callable[[bool], None]
 
 
 class Tray:
@@ -86,59 +84,11 @@ class Tray:
         self.header.set_sensitive(False)
         self.menu.append(self.header)
         self.menu.append(Gtk.SeparatorMenuItem())
-        label = "Back from interruption" if self.actions.interrupted() else "Interrupted"
-        interrupt = Gtk.MenuItem(label=label)
-        interrupt.connect("activate", lambda _i: self.actions.interrupt())
-        self.menu.append(interrupt)
-        for text, mode, prefill in (
-            ("Now…", "now", ""),
-            ("Ended earlier…", "now", "@"),
-            ("Label this…", "label", ""),
-            ("Label previous…", "label-prev", ""),
-        ):
-            item = Gtk.MenuItem(label=text)
-            item.connect("activate", lambda _i, m=mode, p=prefill: self.actions.prompt(m, p))
-            self.menu.append(item)
-        intents = self.actions.intents()
-        if intents:
-            self.menu.append(Gtk.SeparatorMenuItem())
-            for intent in intents:
-                item = Gtk.MenuItem(label=f"→ {intent}")
-                item.connect("activate", lambda _i, text=intent: self.actions.start(text))
-                self.menu.append(item)
-        self.menu.append(Gtk.SeparatorMenuItem())
-        today = Gtk.MenuItem(label="Today")
-        today.connect("activate", lambda _i: self.actions.today())
-        self.menu.append(today)
-        pause = Gtk.CheckMenuItem(label="Pause nudges")
-        pause.set_active(not self.actions.nudges())
-        pause.connect("toggled", lambda item: self.actions.toggle_nudges(not item.get_active()))
-        self.menu.append(pause)
+        palette = Gtk.MenuItem(label=f"Open Tiki-Toki ({HOTKEY_LABEL})")
+        palette.connect("activate", lambda _i: self.actions.open())
+        self.menu.append(palette)
+        quiet = Gtk.CheckMenuItem(label="Pause asking")
+        quiet.set_active(not self.actions.asking())
+        quiet.connect("toggled", lambda item: self.actions.set_asking(not item.get_active()))
+        self.menu.append(quiet)
         self.menu.show_all()
-
-
-class TextWindow:
-    """A read-only monospace window, for today's view."""
-
-    def __init__(self, title: str) -> None:
-        self.window = Gtk.Window(title=title)
-        self.window.set_default_size(820, 520)
-        self.window.connect("delete-event", lambda w, _e: w.hide() or True)
-        self.window.connect(
-            "key-press-event",
-            lambda w, e: (w.hide() or True) if e.keyval == 0xFF1B else False,  # Escape
-        )
-        scroller = Gtk.ScrolledWindow()
-        self.view = Gtk.TextView()
-        self.view.set_editable(False)
-        self.view.set_cursor_visible(False)
-        self.view.set_monospace(True)
-        self.view.set_left_margin(12)
-        self.view.set_top_margin(10)
-        scroller.add(self.view)
-        self.window.add(scroller)
-
-    def show(self, text: str) -> None:
-        self.view.get_buffer().set_text(text)
-        self.window.show_all()
-        self.window.present()

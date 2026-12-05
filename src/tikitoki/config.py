@@ -1,7 +1,7 @@
 """Tiki-Toki settings and paths.
 
 The config file uses daykeep's `key = value` form. Durations are decimal days
-read through your daykeep profile, so `.0035` follows your own day length.
+read through your daykeep profile, so `.005` follows your own day length.
 """
 
 from __future__ import annotations
@@ -19,17 +19,29 @@ BROWSERS = "Brave-browser, firefox, Google-chrome, Chromium, Microsoft-edge, Viv
 
 DEFAULTS: dict[str, str] = {
     # Idle this long at the machine and the stream is cut as "away" at your last input.
-    "away_after": ".0035",
+    "away_after": ".005",
     # An intention can be declared for a slice only while it is this young.
-    "grace": ".0050",
-    # After an absence at least this long, a notification offers to label it.
-    "nudge_after": ".0069",
-    "nudges": "yes",
+    "grace": ".005",
     # Record window titles as evidence (no: record only the application).
     "window_titles": "yes",
     # Applications whose titles are never kept, even with window_titles = yes.
     # A browser's title is its active tab's page title.
     "untitled_apps": BROWSERS,
+    # How long an intention is meant to take unless you say (`text ~.04`); none = no box.
+    "timebox": ".02",
+    # Open the palette by itself when a slice at the machine has no intention this long.
+    "ask_blank": "yes",
+    "ask_blank_after": ".002",
+    # Ask whether an application you switch to is part of what you intended.
+    "focus_checks": "yes",
+    # Stop asking about an application once you confirmed it this often for an intention.
+    "learn_after": "2",
+    # Applications never asked about (comma-separated window classes; none for no exceptions).
+    "trusted_apps": "none",
+    # The plan panel: your planned tasks, down one side of a monitor.
+    "panel": "yes",
+    "panel_monitor": "primary",
+    "panel_side": "auto",
 }
 
 EXAMPLE = f"""\
@@ -37,14 +49,10 @@ EXAMPLE = f"""\
 # Epoch and day length come from daykeep's own config, never from here.
 
 # Idle at the machine this long and the slice is cut as away, at your last input.
-away_after = .0035
+away_after = .005
 
 # An intention can only be declared while its slice is younger than this.
-grace = .0050
-
-# After an absence at least this long, a notification offers to label it.
-nudge_after = .0069
-nudges = yes
+grace = .005
 
 # Keep window titles as evidence; `no` keeps only the application name.
 window_titles = yes
@@ -52,7 +60,35 @@ window_titles = yes
 # Applications kept by name only, never with their titles (browsers: tab titles).
 # Comma-separated window classes, any case; `none` keeps every title.
 untitled_apps = {BROWSERS}
+
+# How long an intention is meant to take unless you say so (`write report ~.04`).
+# When it is up you are asked what now; nothing moves on by itself. none = no box.
+timebox = .02
+
+# Open the palette by itself when a slice at the machine has had no intention this
+# long (keep it below grace, so you can still declare one).
+ask_blank = yes
+ask_blank_after = .002
+
+# Ask whether an application you switch to is part of what you intended.
+focus_checks = yes
+# Stop asking about an application once you said yes this many times for the same
+# intention; 0 always asks.
+learn_after = 2
+# Applications never asked about (comma-separated window classes); none = no exceptions.
+trusted_apps = none
+
+# The plan panel: planned tasks down one side of a monitor. panel_monitor is
+# primary or a connector name (eDP-1, HDMI-1-0); panel_side is left, right, or
+# auto: the side at the edge of the whole screen, where windows keep clear of it.
+panel = yes
+panel_monitor = primary
+panel_side = auto
 """
+
+
+# Settings that no longer do anything; an old config that sets them still loads.
+RETIRED = frozenset({"nudge_after", "nudges"})
 
 
 class ConfigError(ValueError):
@@ -101,10 +137,17 @@ def _xdg(env: Mapping[str, str], name: str, default: Path) -> Path:
 class Settings:
     away_after: int
     grace: int
-    nudge_after: int
-    nudges: bool
     window_titles: bool
     untitled_apps: frozenset[str]
+    timebox: int | None
+    ask_blank: bool
+    ask_blank_after: int
+    focus_checks: bool
+    learn_after: int
+    trusted_apps: frozenset[str]
+    panel: bool
+    panel_monitor: str
+    panel_side: str
 
     @classmethod
     def load(cls, profile: Profile, path: Path | None) -> Settings:
@@ -112,16 +155,30 @@ class Settings:
         if path is not None:
             raw.update(_read(path))
         try:
-            return cls(
+            settings = cls(
                 away_after=profile.parse_duration(raw["away_after"]),
                 grace=profile.parse_duration(raw["grace"]),
-                nudge_after=profile.parse_duration(raw["nudge_after"]),
-                nudges=_flag(raw["nudges"]),
                 window_titles=_flag(raw["window_titles"]),
                 untitled_apps=_names(raw["untitled_apps"]),
+                timebox=_optional_duration(profile, raw["timebox"]),
+                ask_blank=_flag(raw["ask_blank"]),
+                ask_blank_after=profile.parse_duration(raw["ask_blank_after"]),
+                focus_checks=_flag(raw["focus_checks"]),
+                learn_after=_count(raw["learn_after"]),
+                trusted_apps=_names(raw["trusted_apps"]),
+                panel=_flag(raw["panel"]),
+                panel_monitor=raw["panel_monitor"].strip(),
+                panel_side=_choice(raw["panel_side"], ("auto", "left", "right")),
             )
-        except DaykeepError as error:
+        except (DaykeepError, ConfigError) as error:
             raise ConfigError(f"{path}: {error}") from error
+        if settings.ask_blank and settings.ask_blank_after >= settings.grace:
+            raise ConfigError(f"{path}: ask_blank_after must be shorter than grace")
+        return settings
+
+    def trusts(self, app: str) -> bool:
+        """Whether focus checks leave this application alone."""
+        return app.lower() in self.trusted_apps
 
     def keeps_title(self, *classes: str | None) -> bool:
         """Whether a window with these class names may be recorded with its title."""
@@ -134,6 +191,26 @@ def _names(value: str) -> frozenset[str]:
     if value.strip().lower() == "none":
         return frozenset()
     return frozenset(name.strip().lower() for name in value.split(",") if name.strip())
+
+
+def _optional_duration(profile: Profile, value: str) -> int | None:
+    if value.strip().lower() == "none":
+        return None
+    seconds = profile.parse_duration(value)
+    return seconds or None
+
+
+def _count(value: str) -> int:
+    if not value.strip().isdigit():
+        raise ConfigError(f"expected a whole number, not '{value}'")
+    return int(value)
+
+
+def _choice(value: str, choices: tuple[str, ...]) -> str:
+    lowered = value.strip().lower()
+    if lowered not in choices:
+        raise ConfigError(f"expected {' or '.join(choices)}, not '{value}'")
+    return lowered
 
 
 def _flag(value: str) -> bool:
@@ -159,6 +236,8 @@ def _read(path: Path) -> dict[str, str]:
         key, value = key.strip(), value.strip()
         if not separator or not value:
             raise ConfigError(f"{path}:{number}: expected 'key = value'")
+        if key in RETIRED:
+            continue
         if key not in DEFAULTS:
             raise ConfigError(f"{path}:{number}: unknown setting '{key}'")
         values[key] = value

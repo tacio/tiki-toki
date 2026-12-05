@@ -1,25 +1,16 @@
-"""What one line typed into the prompt does. Free of GTK so it can be tested.
+"""The small grammars typed into `tt` and the palette. Free of GTK so it can be tested.
 
-- `write report` (now): cut now, declaring the intention.
-- `@REF browsing` (now): it ended earlier: cut at REF; the text describes REF → now.
-- Label modes put the text on the current slice, the previous one, or the
-  slice containing REF when the line starts with `@REF`.
+- A trailing `~LEN` sets an intention's timebox: `write report ~.04`, or `~none`
+  for no box; `~+LEN` adds to the current slice's box (`tt box +LEN`).
+- `@REF text` names a moment and what came after it (splitting a slice).
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 
-from .stream import Slice, Stream, StreamError, clean
-
-MODES = ("now", "label", "label-prev")
-
-
-@dataclass(frozen=True)
-class Outcome:
-    slice: Slice
-    message: str
-    keep_open: bool  # after a cut in the past, you usually say what you do now
+from .daykeep import DaykeepError, Profile
+from .stream import Slice, Stream, StreamError
 
 
 def split_ref(text: str) -> tuple[str | None, str]:
@@ -32,26 +23,47 @@ def split_ref(text: str) -> tuple[str | None, str]:
     return ref, rest.strip()
 
 
-def apply(stream: Stream, text: str, mode: str, now: int) -> Outcome:
-    if mode not in MODES:
-        raise StreamError(f"unknown mode {mode!r}")
-    profile = stream.profile
-    ref, rest = split_ref(text)
-    if mode == "now":
-        if ref is not None:
-            at = profile.parse(ref, now)
-            part = stream.cut(at, rest or None, now)
-            what = part.intent or part.label or "unlabelled"
-            return Outcome(part, f"cut at {profile.stamp(at)}: {what}", True)
-        part = stream.now(rest or None, now)
-        return Outcome(part, f"now: {part.intent or 'unlabelled'}", False)
-    if ref is not None:
-        target = stream.containing(profile.parse(ref, now), now)
-    elif mode == "label":
-        target = stream.current()
-    else:
-        target = stream.back(1)
-    if not clean(rest):
-        raise StreamError("type the label to give it")
-    part = stream.label(target, rest)
-    return Outcome(part, f"{profile.stamp(part.start)} labelled: {part.label}", False)
+@dataclass(frozen=True)
+class Box:
+    """A timebox typed as `~LEN` (set), `~+LEN` (add) or `~none` (no box)."""
+
+    seconds: int | None
+    add: bool = False
+
+
+def split_box(text: str, profile: Profile) -> tuple[str, Box | None]:
+    """Take a trailing `~LEN` off the text."""
+    words = text.split()
+    if not words or not words[-1].startswith("~"):
+        return text.strip(), None
+    value = words[-1][1:]
+    rest = " ".join(words[:-1])
+    if value.lower() == "none":
+        return rest, Box(None)
+    add = value.startswith("+")
+    try:
+        seconds = profile.parse_duration(value[1:] if add else value)
+    except DaykeepError as error:
+        raise StreamError(f"write a timebox like ~.04, ~+.01 or ~none ({error})") from error
+    if seconds <= 0:
+        raise StreamError("a timebox must be longer than nothing")
+    return rest, Box(seconds, add)
+
+
+def box_current(stream: Stream, box: Box, now: int) -> Slice:
+    """Set, extend or remove the current slice's timebox without cutting."""
+    part = stream.current()
+    seconds = box.seconds
+    if box.add and seconds is not None:
+        seconds += part.planned if part.planned is not None else part.length(now)
+    return stream.set_box(part, seconds)
+
+
+def describe_box(stream: Stream, part: Slice, now: int) -> str:
+    left = part.left(now)
+    if left is None:
+        return "no timebox"
+    duration = stream.profile.duration
+    if left < 0:
+        return f"timebox {duration(part.planned or 0)}, over by {duration(-left)}"
+    return f"timebox {duration(part.planned or 0)}, {duration(left)} left"

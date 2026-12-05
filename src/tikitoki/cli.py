@@ -4,26 +4,28 @@ from __future__ import annotations
 
 import argparse
 import contextlib
-import io
 import os
+import shlex
+import subprocess
 import sys
+import time
 from collections.abc import Callable
 from functools import cached_property
 from pathlib import Path
+from typing import Any
 
-from . import __version__, clock, entry, report
+from . import __version__, clock, ops, report
 from .config import ConfigError, Paths, Settings
 from .control import Client, ControlError
 from .daykeep import DaykeepError, Profile
-from .exchange import ExchangeError, atomic_write, export_daykeep, export_jsonl, import_jsonl
-from .store import PRESENCES, Store, StoreError
-from .stream import Piece, Stream, StreamError
+from .exchange import ExchangeError, atomic_write
+from .ops import UsageError
+from .plan import PlanList
+from .store import Store, StoreError
+from .stream import Stream, StreamError
 
 PROG = "tt"
-
-
-class UsageError(Exception):
-    pass
+__all__ = ["App", "UsageError", "main", "parser"]
 
 
 class App:
@@ -61,174 +63,145 @@ class App:
 
 
 def cmd_status(app: App, args: argparse.Namespace) -> None:
-    print(report.status(app.stream, clock.now(), hm=args.hm))
+    print(ops.status(app.stream, clock.now(), hm=args.hm))
 
 
 def cmd_now(app: App, args: argparse.Namespace) -> None:
     now = clock.now()
-    app.stream.now(" ".join(args.intent) or None, now)
+    ops.now(app.stream, " ".join(args.intent), now)
     app.refresh_daemon()
     print(report.status(app.stream, now))
 
 
+def cmd_box(app: App, args: argparse.Namespace) -> None:
+    message = ops.box(app.stream, args.length, clock.now())
+    if args.length is not None:
+        app.refresh_daemon()
+    print(message)
+
+
 def cmd_cut(app: App, args: argparse.Namespace) -> None:
-    now = clock.now()
-    at = app.profile.parse(args.ref, now)
-    part = app.stream.cut(at, " ".join(args.text) or None, now)
+    message = ops.cut(app.stream, args.ref, " ".join(args.text) or None, clock.now())
     app.refresh_daemon()
-    kind = "intention" if part.intent else "label" if part.label else "no label"
-    print(f"cut at {app.profile.stamp(at)} ({kind}); now {report.status(app.stream, now)}")
+    print(message)
 
 
 def cmd_interrupt(app: App, args: argparse.Namespace) -> None:
-    now = clock.now()
-    before = app.stream.current() if app.stream.started() else None
-    part = app.stream.interrupt(now)
+    message = ops.interrupt(app.stream, clock.now())
     app.refresh_daemon()
-    if part.presence == "interrupted":
-        print(f"interrupted at {app.profile.stamp(now)}; `tt interrupt` again when it is over")
-        return
-    assert before is not None
-    took = app.profile.duration(before.length(now))
-    back = f"back to {part.name}" if part.name else "back"
-    print(f"{back} at {app.profile.stamp(now)}, after an interruption of {took}")
+    print(message.replace("interrupt again", "`tt interrupt` again"))
 
 
-def _ref_and_text(app: App, words: list[str], now: int) -> tuple[str | None, str]:
-    """`tt label lunch` labels the current slice; `tt label -1 lunch` the one before.
+def cmd_away(app: App, args: argparse.Namespace) -> None:
+    def later(delay: float, callback: Callable[[], None]) -> None:
+        time.sleep(delay)
+        callback()
 
-    The first word is a slice reference only if more words follow it; quote a
-    label that starts with something like a number ("2024 planning").
-    """
-    if len(words) >= 2:
-        try:
-            app.stream.resolve(words[0], now)
-        except (StreamError, DaykeepError):
-            return None, " ".join(words)
-        return words[0], " ".join(words[1:])
-    return None, " ".join(words)
+    print(ops.away(later, screens_off))
+
+
+def screens_off() -> bool:
+    from .desktop.xidle import screens_off as off
+
+    return off()
+
+
+def cmd_plan(app: App, args: argparse.Namespace) -> None:
+    now = clock.now()
+    plans = PlanList(app.store, app.profile)
+    action = args.action
+    if action == "add":
+        plans.add(" ".join(args.text))
+    elif action == "done":
+        plans.done(plans.pick(args.number), now)
+    elif action == "rm":
+        plans.remove(plans.pick(args.number))
+    elif action == "mv":
+        plans.move(plans.pick(args.number), args.to - 1)
+    if action is not None:
+        app.refresh_daemon()
+    print(ops.plan_view(app.stream, now))
+
+
+def cmd_panel(app: App, args: argparse.Namespace) -> None:
+    try:
+        shown = app.client().call("panel", {})
+    except ControlError as error:
+        raise UsageError("the plan panel lives in the daemon, which is not running") from error
+    print("plan panel " + ("open" if shown else "folded"))
 
 
 def cmd_label(app: App, args: argparse.Namespace) -> None:
     now = clock.now()
-    ref, text = _ref_and_text(app, args.words, now)
-    part = app.stream.label(app.stream.resolve(ref, now), text or None)
+    ref, text = ops.ref_and_text(app.stream, args.words, now)
+    message = ops.label(app.stream, app.stream.resolve(ref, now), text)
     app.refresh_daemon()
-    print(f"{app.profile.stamp(part.start)}  {report.what(part)}")
+    print(message)
 
 
 def cmd_merge(app: App, args: argparse.Namespace) -> None:
-    now = clock.now()
-    part = app.stream.resolve(args.ref, now)
-    app.stream.merge(part)
+    message = ops.merge(app.stream, app.stream.resolve(args.ref, clock.now()))
     app.refresh_daemon()
-    print(f"joined the slice from {app.profile.stamp(part.start)} to the one before it")
+    print(message)
 
 
 def cmd_move(app: App, args: argparse.Namespace) -> None:
     now = clock.now()
-    part = app.stream.resolve(args.ref, now)
-    moved = app.stream.move(part, app.profile.parse(args.at, now), now)
+    message = ops.move(app.stream, app.stream.resolve(args.ref, now), args.at, now)
     app.refresh_daemon()
-    stamp = app.profile.stamp
-    print(f"the cut at {stamp(part.start)} is now at {stamp(moved.start)}")
+    print(message)
 
 
 def cmd_undo(app: App, args: argparse.Namespace) -> None:
-    count = app.stream.undo()
+    if args.dry_run:
+        print("would undo:")
+        for line in ops.undo_preview(app.stream):
+            print(f"  {line}")
+        return
+    message = ops.undo(app.stream, clock.now())
     app.refresh_daemon()
-    changes = f"{count} change{'s' if count != 1 else ''}"
-    print(f"undone ({changes}); {report.status(app.stream, clock.now())}")
+    print(message)
 
 
 def cmd_day(app: App, args: argparse.Namespace) -> None:
-    now = clock.now()
-    number = app.profile.parse_day(args.day, now)
-    print(report.day(app.stream, number, now, hm=args.hm, apps=not args.no_apps))
+    print(ops.day_view(app.stream, args.day, clock.now(), hm=args.hm, apps=not args.no_apps))
 
 
 def cmd_evidence(app: App, args: argparse.Namespace) -> None:
     now = clock.now()
-    print(report.evidence_view(app.stream, app.stream.resolve(args.ref, now), now))
-
-
-def _range(app: App, args: argparse.Namespace, now: int) -> tuple[int | None, int | None]:
-    start = app.profile.boundary(app.profile.parse_day(args.start, now)) if args.start else None
-    end = app.profile.boundary(app.profile.parse_day(args.end, now) + 1) if args.end else None
-    return start, end
-
-
-def _keeps(args: argparse.Namespace) -> Callable[[Piece], bool]:
-    def keep(piece: Piece) -> bool:
-        part = piece.slice
-        return (
-            (args.label is None or part.label == args.label)
-            and (args.intent is None or part.intent == args.intent)
-            and (args.name is None or part.name == args.name)
-            and (args.presence is None or part.presence == args.presence)
-        )
-
-    return keep
+    print(ops.evidence_view(app.stream, app.stream.resolve(args.ref, now), now))
 
 
 def cmd_export(app: App, args: argparse.Namespace) -> None:
-    now = clock.now()
-    start, end = _range(app, args, now)
-    buffer = io.StringIO()
-    if args.format == "jsonl":
-        if any(value is not None for value in (args.label, args.intent, args.name, args.presence)):
-            raise UsageError("filters apply to --format daykeep; jsonl exports whole marks")
-        export_jsonl(app.store, app.profile, buffer, start=start, end=end, evidence=args.evidence)
-    else:
-        first = start
-        if first is None:
-            genesis = app.store.first_mark()
-            if genesis is None:
-                raise StreamError("the stream has not started yet")
-            first = genesis.at
-        export_daykeep(app.stream, buffer, first, end if end is not None else now, now,
-                       _keeps(args))
+    text = ops.export_text(app.stream, ops.export_options(args), clock.now())
     if args.output:
-        atomic_write(Path(args.output), buffer.getvalue())
+        atomic_write(Path(args.output), text)
     else:
-        sys.stdout.write(buffer.getvalue())
+        sys.stdout.write(text)
 
 
 def cmd_import(app: App, args: argparse.Namespace) -> None:
     name = args.file
-    if name == "-":
-        lines = sys.stdin.read().splitlines()
-    else:
-        try:
-            lines = Path(name).read_text(encoding="utf-8").splitlines()
-        except OSError as error:
-            raise UsageError(f"{name}: {error.strerror or error}") from error
-    result = import_jsonl(app.store, lines, name=name, dry_run=args.dry_run)
+    lines = sys.stdin.read().splitlines() if name == "-" else ops.read_lines(name)
+    message = ops.import_lines(app.store, lines, name, args.dry_run)
     if not args.dry_run:
         app.refresh_daemon()
-    verb = "would import" if args.dry_run else "imported"
-    print(
-        f"{verb}: {result.added} added, {result.updated} updated, {result.unchanged} unchanged, "
-        f"{result.conflicts} conflicting, {result.windows} window spans"
-    )
+    print(message)
 
 
 def cmd_forget(app: App, args: argparse.Namespace) -> None:
-    now = clock.now()
-    before = app.profile.boundary(app.profile.parse_day(args.before, now))
-    removed = app.store.forget_spans(before)
-    print(f"forgot window evidence before {app.profile.stamp(before)} ({removed} spans)")
+    print(ops.forget(app.stream, ops.forget_boundary(app.stream, args.before, clock.now())))
 
 
 def cmd_prompt(app: App, args: argparse.Namespace) -> None:
     try:
-        app.client().call("prompt", {"mode": args.mode, "prefill": args.prefill or ""})
+        app.client().call("prompt", {})
         return
     except ControlError:
         pass
-    from .desktop.prompt import run_standalone
+    from .desktop.palette import run_standalone
 
-    run_standalone(app.stream, args.mode, args.prefill or "")
+    run_standalone(app.stream, app.paths)
 
 
 def cmd_daemon(app: App, args: argparse.Namespace) -> None:
@@ -237,11 +210,19 @@ def cmd_daemon(app: App, args: argparse.Namespace) -> None:
     run(app.paths, app.profile, app.settings)
 
 
+def daemon_status(app: App) -> dict[str, Any] | None:
+    try:
+        status = app.client().call("status", timeout=1)
+    except ControlError:
+        return None
+    return status if isinstance(status, dict) else None
+
+
 def cmd_doctor(app: App, args: argparse.Namespace) -> None:
     from .doctor import checks
 
     failed = 0
-    for ok, name, detail in checks(app):
+    for ok, name, detail in checks(app.paths, app.stream, daemon_status(app)):
         failed += not ok
         print(f"{'ok ' if ok else 'NO '} {name}: {detail}")
     if failed:
@@ -251,8 +232,23 @@ def cmd_doctor(app: App, args: argparse.Namespace) -> None:
 def cmd_config(app: App, args: argparse.Namespace) -> None:
     from .config import EXAMPLE
 
-    print(f"# {app.paths.config_file}")
-    print(EXAMPLE, end="")
+    if not args.edit:
+        print(f"# {app.paths.config_file}")
+        print(EXAMPLE, end="")
+        return
+    path = ops.ensure_config(app.paths)
+    editor = app.env.get("VISUAL") or app.env.get("EDITOR")
+    command = [*shlex.split(editor), str(path)] if editor else ["xdg-open", str(path)]
+    try:
+        subprocess.run(command, check=False)  # noqa: S603 - your own editor
+    except OSError as error:
+        raise UsageError(f"could not open {path}: {error}") from error
+    print(f"{path}: `tt restart` applies your changes")
+
+
+def cmd_restart(app: App, args: argparse.Namespace) -> None:
+    ops.restart()
+    print("restarting the service")
 
 
 # -- parser ---------------------------------------------------------------------------
@@ -263,7 +259,7 @@ def parser() -> argparse.ArgumentParser:
         prog=PROG,
         description="Keep the stream of your time, in daykeep's personal days.",
         epilog="REF is a moment: 14370.4512, .4512 (today), 70.45 (most recent day ending "
-        "in 70), 10:48, -.0104 (that long ago). As a slice: 0 is the current one, -1 the "
+        "in 70), 10:48, -.01 (that long ago). As a slice: 0 is the current one, -1 the "
         "one before.",
     )
     top.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
@@ -274,8 +270,31 @@ def parser() -> argparse.ArgumentParser:
     status.set_defaults(run=cmd_status)
 
     now = sub.add_parser("now", help="cut now; optionally say what you are about to do")
-    now.add_argument("intent", nargs="*", help="your intention for the new slice")
+    now.add_argument(
+        "intent", nargs="*", help="your intention for the new slice; end with ~LEN for its timebox"
+    )
     now.set_defaults(run=cmd_now)
+
+    box = sub.add_parser(
+        "box", help="the current slice's timebox: show it, set LEN, add +LEN, or none"
+    )
+    box.add_argument("length", nargs="?", metavar="LEN|+LEN|none")
+    box.set_defaults(run=cmd_box)
+
+    plan = sub.add_parser("plan", help="your planned tasks: list, add, done, rm, mv")
+    plan.set_defaults(run=cmd_plan, action=None)
+    plan_sub = plan.add_subparsers(dest="action", metavar="ACTION")
+    plan_add = plan_sub.add_parser("add", help="add TEXT [~LEN] at the end")
+    plan_add.add_argument("text", nargs="+")
+    for name, text in (("done", "mark plan N done"), ("rm", "remove plan N")):
+        action = plan_sub.add_parser(name, help=text)
+        action.add_argument("number", type=int, metavar="N")
+    plan_mv = plan_sub.add_parser("mv", help="move plan N to place TO")
+    plan_mv.add_argument("number", type=int, metavar="N")
+    plan_mv.add_argument("to", type=int, metavar="TO")
+
+    panel = sub.add_parser("panel", help="open or fold the plan panel")
+    panel.set_defaults(run=cmd_panel)
 
     cut = sub.add_parser("cut", help="it ended earlier: cut at REF; TEXT describes REF → now")
     cut.add_argument("ref", metavar="REF")
@@ -283,9 +302,14 @@ def parser() -> argparse.ArgumentParser:
     cut.set_defaults(run=cmd_cut)
 
     interrupt = sub.add_parser(
-        "interrupt", help="start an interruption, or end it and resume (bind this to a hotkey)"
+        "interrupt", help="start an interruption, or end it and resume"
     )
     interrupt.set_defaults(run=cmd_interrupt)
+
+    away = sub.add_parser(
+        "away", help="lock the session and turn the screens off; you are away until you unlock"
+    )
+    away.set_defaults(run=cmd_away)
 
     label = sub.add_parser("label", help="say what a slice was: [REF] TEXT")
     label.add_argument("words", nargs="+", metavar="[REF] TEXT")
@@ -302,7 +326,8 @@ def parser() -> argparse.ArgumentParser:
     move.add_argument("at", metavar="AT")
     move.set_defaults(run=cmd_move)
 
-    undo = sub.add_parser("undo", help="revert your last change")
+    undo = sub.add_parser("undo", help="revert your last change to the slices")
+    undo.add_argument("--dry-run", action="store_true", help="only show what it would revert")
     undo.set_defaults(run=cmd_undo)
 
     day = sub.add_parser("day", help="one personal day: slices and totals")
@@ -316,14 +341,7 @@ def parser() -> argparse.ArgumentParser:
     ev.set_defaults(run=cmd_evidence)
 
     export = sub.add_parser("export", help="write the record as JSONL or daykeep ranges")
-    export.add_argument("--format", choices=("jsonl", "daykeep"), default="jsonl")
-    export.add_argument("--from", dest="start", metavar="DAY")
-    export.add_argument("--to", dest="end", metavar="DAY", help="inclusive")
-    export.add_argument("--with-evidence", dest="evidence", action="store_true")
-    export.add_argument("--label")
-    export.add_argument("--intent")
-    export.add_argument("--name", help="label, or intention when there is no label")
-    export.add_argument("--presence", choices=PRESENCES)
+    ops.add_export_arguments(export)
     export.add_argument("-o", "--output", metavar="FILE")
     export.set_defaults(run=cmd_export)
 
@@ -336,9 +354,7 @@ def parser() -> argparse.ArgumentParser:
     forget.add_argument("--before", required=True, metavar="DAY")
     forget.set_defaults(run=cmd_forget)
 
-    prompt = sub.add_parser("prompt", help="open the one-line prompt (bind this to a hotkey)")
-    prompt.add_argument("--mode", choices=entry.MODES, default="now")
-    prompt.add_argument("--prefill", help="start the line with this text, e.g. @")
+    prompt = sub.add_parser("prompt", help="open the palette (bound to Ctrl+Alt+Space)")
     prompt.set_defaults(run=cmd_prompt)
 
     daemon = sub.add_parser("daemon", help="run the background service")
@@ -348,7 +364,12 @@ def parser() -> argparse.ArgumentParser:
     doctor.set_defaults(run=cmd_doctor)
 
     config = sub.add_parser("config", help="print an example config with the defaults")
+    config.add_argument("--edit", action="store_true",
+                        help="open your config in $VISUAL/$EDITOR (created if missing)")
     config.set_defaults(run=cmd_config)
+
+    restart = sub.add_parser("restart", help="restart the service, e.g. after a config change")
+    restart.set_defaults(run=cmd_restart)
     return top
 
 

@@ -3,8 +3,9 @@
 #   scripts/install.sh            preview
 #   scripts/install.sh --apply    install (or upgrade) and start the service
 #   scripts/install.sh --uninstall
-# HOTKEY='<Primary><Alt>t' scripts/install.sh --apply   chooses another prompt hotkey;
-# INTERRUPT_HOTKEY='Pause' does the same for the interruption toggle.
+# HOTKEY='<Primary><Alt>t' scripts/install.sh --apply   chooses another hotkey for the palette.
+# It is the only hotkey: everything else is in the palette. An upgrade removes the
+# older `tt interrupt` and `tt panel` hotkeys.
 set -euo pipefail
 
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
@@ -26,7 +27,8 @@ VENV=$DATA_HOME/tiki-toki/venv
 CONFIG=$CONFIG_HOME/tiki-toki/config
 # Ctrl+Alt+Space: on Linux Mint, mintmenu grabs Super, so Super+key combos never arrive.
 HOTKEY=${HOTKEY:-<Primary><Alt>space}
-INTERRUPT_HOTKEY=${INTERRUPT_HOTKEY:-<Primary><Alt>i}
+# Hotkeys of earlier versions, now actions in the palette (I, and More → P).
+RETIRED="interrupt panel"
 KEYS=/org/mate/desktop/keybindings
 STAMP=$(date +%Y%m%d-%H%M%S)
 
@@ -91,7 +93,7 @@ unbind_hotkey() {
     slot=$(our_slot "$1")
     if [[ -n "$slot" ]]; then
         dconf reset -f "$KEYS/$slot/"
-        echo "Removed the tt $1 hotkey ($KEYS/$slot)"
+        echo "Removed the tt $1 hotkey ($KEYS/$slot)${2:-}"
     fi
 }
 
@@ -103,7 +105,13 @@ preview() {
     echo "  Config:    $CONFIG (kept if present; defaults go to config.example)"
     echo "  Data:      $DATA_HOME/tiki-toki (created on first run, never replaced)"
     preview_hotkey prompt "$HOTKEY"
-    preview_hotkey interrupt "$INTERRUPT_HOTKEY"
+    local command slot
+    for command in $RETIRED; do
+        slot=$(our_slot "$command")
+        if [[ -n "$slot" ]]; then
+            echo "  Retired:   $KEYS/$slot runs tt $command; removed (it is in the palette now)"
+        fi
+    done
     echo
     echo "Dry run only. Re-run with --apply to install, or --uninstall to remove."
 }
@@ -146,7 +154,10 @@ apply() {
 
     if have_dconf; then
         bind_hotkey prompt "$HOTKEY" "Tiki-Toki" HOTKEY
-        bind_hotkey interrupt "$INTERRUPT_HOTKEY" "Tiki-Toki interruption" INTERRUPT_HOTKEY
+        local command
+        for command in $RETIRED; do
+            unbind_hotkey "$command" " (it is in the palette now)"
+        done
     fi
 
     systemctl --user daemon-reload
@@ -169,7 +180,10 @@ uninstall() {
     fi
     rm -rf -- "$VENV"
     unbind_hotkey prompt
-    unbind_hotkey interrupt
+    local command
+    for command in $RETIRED; do
+        unbind_hotkey "$command"
+    done
     echo "Uninstalled. Your record ($DATA_HOME/tiki-toki) and config ($CONFIG) were kept."
 }
 

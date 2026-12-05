@@ -2,7 +2,10 @@
 
 One GLib main loop, one thread. It cuts the stream when you leave and come
 back, keeps window evidence, shows the panel icon, answers the control socket
-(`tt prompt` from the hotkey), and offers a nudge after a long absence.
+(`tt prompt` from the hotkey opens the palette). It asks only about what comes
+next: when a slice at the machine has no intention, and when a timebox is up,
+by opening the palette with the reason. It never asks about time away, and
+never cuts for you; what you do next is for you to say.
 """
 
 from __future__ import annotations
@@ -24,13 +27,17 @@ from gi.repository import Gdk, GLib, Gtk  # noqa: E402
 from .. import clock, control, report  # noqa: E402
 from ..config import Paths, Settings  # noqa: E402
 from ..daykeep import Profile  # noqa: E402
+from ..focus import Checker  # noqa: E402
 from ..presence import Presence, Returned  # noqa: E402
 from ..store import Store  # noqa: E402
 from ..stream import Stream, StreamError  # noqa: E402
+from . import placement  # noqa: E402
+from .ask import Asker  # noqa: E402
 from .logind import Logind  # noqa: E402
-from .notify import Nudger  # noqa: E402
-from .prompt import Prompt  # noqa: E402
-from .tray import TextWindow, Tray, TrayActions  # noqa: E402
+from .notify import Notifier  # noqa: E402
+from .palette import Palette  # noqa: E402
+from .panel import Panel  # noqa: E402
+from .tray import Tray, TrayActions  # noqa: E402
 from .windows import WindowWatcher  # noqa: E402
 from .xidle import XIdle  # noqa: E402
 
@@ -48,9 +55,11 @@ class Daemon:
         self.store = Store(paths.database)
         self.stream = Stream(self.store, profile, settings)
         self.presence = Presence(self.stream, settings)
-        self.nudges_on = settings.nudges
-        self.prompt: Prompt | None = None
-        self.today: TextWindow | None = None
+        self.asking_on = True
+        self.asked_blank: set[str] = set()  # marks already asked what they are for
+        self.timed_up: set[tuple[str, int]] = set()  # (mark, box) already told it is up
+        self.palette: Palette | None = None
+        self.panel: Panel | None = None
         self.seen: tuple[str, int] | None = None
         self.server: socket.socket | None = None
         self.lock: IO[str] | None = None
@@ -69,23 +78,25 @@ class Daemon:
         self._heartbeat()
 
         self.idle = XIdle()
-        self.windows = WindowWatcher(self.store, clock.now, self.settings)
+        self.checker = Checker(self.store, self.settings)
+        self.asker = Asker()
+        self.windows = WindowWatcher(
+            self.store, clock.now, self.settings, on_settled=self._settled
+        )
         self.windows.start()
-        self.nudger = Nudger()
+        self.notifier = Notifier()
         self.tray = Tray(
             TrayActions(
-                prompt=self.show_prompt,
-                start=self._start,
-                interrupt=self._interrupt,
-                interrupted=self._interrupted,
-                today=self._show_today,
-                toggle_nudges=self._toggle_nudges,
-                intents=lambda: self.store.recent_intents(5),
+                open=self.show_palette,
                 status=self._status_text,
-                nudges=lambda: self.nudges_on,
+                asking=self.asking,
+                set_asking=self.set_asking,
             )
         )
         self.tray.start()
+        if self.settings.panel:
+            self.panel = Panel(self.stream, self._spot, on_change=self.changed)
+            self.panel.start()
         # Started last: it reports the current lock state straight away.
         self.logind = Logind(self._locked, self._sleeping)
         self.logind.start()
@@ -140,9 +151,51 @@ class Daemon:
     # -- observation ------------------------------------------------------------------------
 
     def _tick(self) -> bool:
-        returned = self.presence.tick(clock.now(), self.idle.seconds())
+        now = clock.now()
+        returned = self.presence.tick(now, self.idle.seconds())
         self._after_presence(returned)
+        self._ask(now)
         return True
+
+    def _ask(self, now: int) -> None:
+        """Open the palette when a slice has no intention, or its timebox is up."""
+        if not self.asking_on or self.presence.away or not self.stream.started():
+            return
+        part = self.stream.current()
+        if part.presence != "here":
+            return
+        if (
+            self.settings.ask_blank
+            and part.mark.id not in self.asked_blank
+            and self.stream.needs_intention(now)
+        ):
+            self.asked_blank.add(part.mark.id)
+            still = self.profile.duration(self.settings.grace - part.length(now))
+            self.show_palette(
+                reason=("What are you doing?",
+                        f"This slice has no intention yet; you can still declare one for "
+                        f"{still}. N: declare it  ·  Esc: leave it blank"),
+            )
+            return
+        left = part.left(now)
+        if left is None or left > 0 or part.planned is None:
+            return
+        key = (part.mark.id, part.planned)
+        if key in self.timed_up:
+            return
+        self.timed_up.add(key)
+        name = part.name or "this slice"
+        took = self.profile.duration(part.length(now))
+        self.notifier.tell(
+            f"Time's up: {name}",
+            f"{took} of {self.profile.duration(part.planned)}. What now?",
+            [("default", "What now…", lambda: self.show_palette())],
+        )
+        self.show_palette(
+            reason=(f"Time's up: {name} ({took})",
+                    "N: what you do now  ·  M D B: more time for this  ·  "
+                    "Esc: carry on past the box"),
+        )
 
     def _heartbeat(self) -> bool:
         self.store.set_meta("last_alive", str(clock.now()))
@@ -161,6 +214,27 @@ class Daemon:
             self.store.set_meta("last_alive", str(now))
         self._after_presence(returned)
 
+    def _settled(self, app: str) -> None:
+        """You settled on an application: ask whether it is part of this slice."""
+        if not self.asking_on or self.presence.away or not self.stream.started():
+            return
+        part = self.stream.current()
+        question = self.checker.question(part, app)
+        if question is None:
+            return
+        check = self.store.add_check(clock.now(), question.mark_id, question.intent, app)
+
+        def answered(answer: str) -> None:
+            self.store.answer_check(check, answer)
+            LOGGER.info("focus check: %s for %s: %s", app, question.intent, answer)
+            if answer == "no":
+                self.show_palette(
+                    reason=(f"{app} is not part of “{question.intent}”",
+                            "Esc: go back to it  ·  N: what you are doing now"),
+                )
+
+        self.asker.ask(app, question.intent, answered)
+
     def _after_presence(self, returned: Returned | None) -> None:
         if self.presence.away:
             self.windows.pause()
@@ -170,21 +244,7 @@ class Daemon:
             LOGGER.info(
                 "back after %s away (%s)", self.profile.duration(returned.length), returned.source
             )
-            if self.nudges_on and returned.length >= self.settings.nudge_after:
-                self._nudge(returned)
         self.refresh()
-
-    def _nudge(self, returned: Returned) -> None:
-        resume = None
-        if returned.previous_intent:
-            intent = returned.previous_intent
-            resume = (f"Resume “{intent}”", lambda: self._start(intent))
-        self.nudger.returned(
-            f"Away {self.profile.duration(returned.length)}",
-            f"since {self.profile.stamp(returned.start)} ({returned.source}). What was it?",
-            lambda: self.show_prompt("label-prev", ""),
-            resume,
-        )
 
     # -- what you see ------------------------------------------------------------------------
 
@@ -206,46 +266,48 @@ class Daemon:
         if rebuild or seen != self.seen:
             self.seen = seen
             self.tray.rebuild()
+        if self.panel is not None:
+            self.panel.update(now, rebuild)
         return True
 
-    def show_prompt(self, mode: str = "now", prefill: str = "") -> None:
-        if self.prompt is None:
-            self.prompt = Prompt(
-                self.stream, mode, prefill, on_change=self._changed, on_close=self._closed
-            )
-        self.prompt.show(mode, prefill)
+    def _spot(self) -> placement.Spot:
+        return placement.choose(self.settings.panel_monitor, self.settings.panel_side)
+
+    def toggle_panel(self) -> bool:
+        """Open or fold the plan panel (creating it if the config turned it off)."""
+        if self.panel is None:
+            self.panel = Panel(self.stream, self._spot, on_change=self.changed)
+            self.panel.folded = True
+            self.panel.start()
+        return self.panel.toggle()
+
+    def show_palette(self, reason: tuple[str, str] | None = None) -> None:
+        """Open the palette on Home; `reason` says why it opened by itself."""
+        if self.palette is None:
+            self.palette = Palette(self.stream, self.paths, host=self, on_close=self._closed)
+        self.palette.show(reason)
 
     def _closed(self) -> None:
-        self.prompt = None
+        self.palette = None
 
-    def _changed(self) -> None:
+    # -- what the palette asks of the service (menu.Host) ------------------------------------
+
+    def changed(self) -> None:
         self._after_presence(None)
-
-    def _start(self, intent: str) -> None:
-        self.stream.now(intent, clock.now())
         self.refresh(rebuild=True)
 
-    def _interrupt(self) -> None:
-        try:
-            self.stream.interrupt(clock.now())
-        except StreamError as error:
-            LOGGER.warning("%s", error)
+    def asking(self) -> bool:
+        return self.asking_on
+
+    def set_asking(self, on: bool) -> None:
+        self.asking_on = on
         self.refresh(rebuild=True)
 
-    def _interrupted(self) -> bool:
-        try:
-            return self.stream.current().presence == "interrupted"
-        except StreamError:
-            return False
+    def panel_open(self) -> bool:
+        return self.panel is not None and not self.panel.folded
 
-    def _show_today(self) -> None:
-        if self.today is None:
-            self.today = TextWindow("Tiki-Toki · today")
-        now = clock.now()
-        self.today.show(report.day(self.stream, self.profile.day(now), now))
-
-    def _toggle_nudges(self, on: bool) -> None:
-        self.nudges_on = on
+    def status(self) -> dict[str, Any]:
+        return {"pid": os.getpid(), "away": self.presence.away, "status": self._status_text()}
 
     # -- control socket ------------------------------------------------------------------------
 
@@ -261,19 +323,15 @@ class Daemon:
 
     def dispatch(self, command: str, arguments: dict[str, Any]) -> Any:
         if command == "status":
-            return {
-                "pid": os.getpid(),
-                "away": self.presence.away,
-                "status": self._status_text(),
-            }
+            return self.status()
         if command == "refresh":
             self.refresh(rebuild=True)
             return True
+        if command == "panel":
+            return self.toggle_panel()
         if command == "prompt":
-            mode = str(arguments.get("mode", "now"))
-            prefill = str(arguments.get("prefill", ""))
             def show() -> bool:
-                self.show_prompt(mode, prefill)
+                self.show_palette()
                 return GLib.SOURCE_REMOVE
 
             GLib.idle_add(show)

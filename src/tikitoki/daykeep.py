@@ -165,7 +165,7 @@ class Profile:
     # -- durations ---------------------------------------------------------
 
     def duration(self, seconds: int) -> str:
-        """`.0625` under a day, `1.2500` from a day on."""
+        """`.0500` under a day, `1.2500` from a day on."""
         sign = "-" if seconds < 0 else ""
         steps = (abs(seconds) * STEPS + self.day_length // 2) // self.day_length
         whole, fraction = divmod(steps, STEPS)
@@ -179,7 +179,7 @@ class Profile:
         return f"{sign}{minutes // 60}h {minutes % 60}m"
 
     def parse_duration(self, text: str) -> int:
-        """`.0035` or `1.5` (days) as whole seconds, rounded half up like daykeep."""
+        """`.005` or `1.5` (days) as whole seconds, rounded half up like daykeep."""
         match = _DURATION.match(text.strip())
         if not match or not (match.group(1) or match.group(2)):
             raise DaykeepError(f"invalid duration '{text}'")
@@ -201,7 +201,7 @@ class Profile:
           day, up to today, whose number ends in 69; `+69.5` the first from
           today on. Missing right digits are zeros.
         - `HH:MM[:SS]` is the most recent such local clock time, not after now.
-        - `-.0104` is that long before now.
+        - `-.01` is that long before now.
         - `YYYY-MM-DD[ HH:MM[:SS]][ ±HHMM]` is a civil date, local unless offset.
         """
         text = ref.strip()

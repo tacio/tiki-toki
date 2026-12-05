@@ -20,7 +20,7 @@ from typing import Any
 
 from . import clock
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 # Where you were during a slice: at the machine, away from it, or pulled off
 # what you were doing by an interruption (a call, someone at the door).
@@ -37,7 +37,8 @@ CREATE TABLE IF NOT EXISTS {name} (
     note TEXT,
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL,
-    deleted INTEGER NOT NULL DEFAULT 0
+    deleted INTEGER NOT NULL DEFAULT 0,
+    planned INTEGER
 );
 """
 
@@ -70,10 +71,32 @@ CREATE TABLE IF NOT EXISTS history (
     undone INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS history_batch ON history(batch);
+
+CREATE TABLE IF NOT EXISTS plans (
+    id TEXT PRIMARY KEY,
+    text TEXT NOT NULL,
+    planned INTEGER,
+    position REAL NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    done_at INTEGER,
+    deleted INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS checks (
+    id INTEGER PRIMARY KEY,
+    at INTEGER NOT NULL,
+    mark_id TEXT NOT NULL,
+    intent TEXT,
+    app TEXT NOT NULL,
+    answer TEXT NOT NULL CHECK (answer IN ('yes', 'no', 'none'))
+);
+CREATE INDEX IF NOT EXISTS checks_at ON checks(at);
+CREATE INDEX IF NOT EXISTS checks_mark ON checks(mark_id);
 """
 
 # Fields that describe a slice; timestamps of the edit itself are bookkeeping.
-CONTENT_FIELDS = ("at", "presence", "source", "intent", "label", "note", "deleted")
+CONTENT_FIELDS = ("at", "presence", "source", "intent", "label", "note", "deleted", "planned")
 
 
 class StoreError(ValueError):
@@ -94,6 +117,7 @@ class Mark:
     created_at: int = 0
     updated_at: int = 0
     deleted: bool = False
+    planned: int | None = None  # the timebox: how long you meant to give it, in seconds
 
     @classmethod
     def new(
@@ -104,9 +128,13 @@ class Mark:
         *,
         intent: str | None = None,
         label: str | None = None,
+        planned: int | None = None,
     ) -> Mark:
         stamp = clock.now_ms()
-        return cls(uuid.uuid4().hex, at, presence, source, intent, label, None, stamp, stamp)
+        return cls(
+            uuid.uuid4().hex, at, presence, source, intent, label, None, stamp, stamp,
+            planned=planned,
+        )
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -124,6 +152,7 @@ class Mark:
             created_at=int(value.get("created_at", 0)),
             updated_at=int(value.get("updated_at", 0)),
             deleted=bool(value.get("deleted", False)),
+            planned=_optional_int(value.get("planned")),
         )
 
     def content(self) -> tuple[Any, ...]:
@@ -145,11 +174,56 @@ def _optional(value: Any) -> str | None:
     return None if value is None or value == "" else str(value)
 
 
+def _optional_int(value: Any) -> int | None:
+    return None if value is None or value == "" else int(value)
+
+
+@dataclass(frozen=True)
+class Plan:
+    """Something you mean to do, waiting in the plan list. It never starts by itself."""
+
+    id: str
+    text: str
+    planned: int | None
+    position: float
+    created_at: int
+    updated_at: int
+    done_at: int | None = None
+    deleted: bool = False
+
+
+@dataclass(frozen=True)
+class Check:
+    """A focus question: was this application part of what the slice intended?"""
+
+    id: int
+    at: int
+    mark_id: str
+    intent: str | None
+    app: str
+    answer: str  # yes, no, or none (not answered)
+
+
+CHECK_ANSWERS = ("yes", "no", "none")
+
+
 def _row_mark(row: sqlite3.Row) -> Mark:
     return Mark(
         row["id"], row["at"], row["presence"], row["source"], row["intent"], row["label"],
         row["note"], row["created_at"], row["updated_at"], bool(row["deleted"]),
+        row["planned"],
     )
+
+
+def _row_plan(row: sqlite3.Row) -> Plan:
+    return Plan(
+        row["id"], row["text"], row["planned"], row["position"], row["created_at"],
+        row["updated_at"], row["done_at"], bool(row["deleted"]),
+    )
+
+
+def _row_check(row: sqlite3.Row) -> Check:
+    return Check(row["id"], row["at"], row["mark_id"], row["intent"], row["app"], row["answer"])
 
 
 class Store:
@@ -190,6 +264,9 @@ class Store:
         if version == 1:
             self._allow_interruptions()
             version = 2
+        if version == 2:
+            self._add_timeboxes()
+            version = 3
         self.connection.executescript(SCHEMA)
         self.set_meta("schema_version", str(SCHEMA_VERSION))
         if self.get_meta("device_id") is None:
@@ -204,6 +281,14 @@ class Store:
             connection.execute(f"INSERT INTO marks_v2({columns}) SELECT {columns} FROM marks")
             connection.execute("DROP TABLE marks")
             connection.execute("ALTER TABLE marks_v2 RENAME TO marks")
+
+    def _add_timeboxes(self) -> None:
+        """Schema 2 → 3: marks carry a planned length; plans and checks are new tables.
+
+        A schema 1 table rebuilt just above already has the column."""
+        columns = {row[1] for row in self.connection.execute("PRAGMA table_info(marks)")}
+        if "planned" not in columns:
+            self.connection.execute("ALTER TABLE marks ADD COLUMN planned INTEGER")
 
     def backup(self, label: str = "manual") -> Path:
         directory = self.path.parent / "backups"
@@ -358,14 +443,14 @@ class Store:
             self.connection.execute(
                 """
                 INSERT INTO marks(id, at, presence, source, intent, label, note,
-                                  created_at, updated_at, deleted)
+                                  created_at, updated_at, deleted, planned)
                 VALUES (:id, :at, :presence, :source, :intent, :label, :note,
-                        :created_at, :updated_at, :deleted)
+                        :created_at, :updated_at, :deleted, :planned)
                 ON CONFLICT(id) DO UPDATE SET
                     at = excluded.at, presence = excluded.presence, source = excluded.source,
                     intent = excluded.intent, label = excluded.label, note = excluded.note,
                     created_at = excluded.created_at, updated_at = excluded.updated_at,
-                    deleted = excluded.deleted
+                    deleted = excluded.deleted, planned = excluded.planned
                 """,
                 {**mark.to_dict(), "deleted": int(mark.deleted)},
             )
@@ -395,6 +480,26 @@ class Store:
         before = self.get_mark(mark.id)
         self._write(mark)
         self._record("insert" if before is None else "update", mark.id, before, mark)
+
+    def peek_undo(self, actor: str = "you") -> list[tuple[str, Mark | None, Mark | None]]:
+        """What `undo` would revert: (op, before, after) per mark, changing nothing."""
+        row = self.connection.execute(
+            "SELECT batch FROM history WHERE actor = ? AND undone = 0 ORDER BY seq DESC LIMIT 1",
+            (actor,),
+        ).fetchone()
+        if row is None:
+            return []
+        entries = self.connection.execute(
+            "SELECT * FROM history WHERE batch = ? ORDER BY seq", (str(row[0]),)
+        ).fetchall()
+
+        def mark(raw: str | None) -> Mark | None:
+            return None if raw is None else Mark.from_dict(json.loads(raw))
+
+        return [
+            (str(entry["op"]), mark(entry["before_json"]), mark(entry["after_json"]))
+            for entry in entries
+        ]
 
     def undo(self, actor: str = "you") -> int:
         """Revert the latest not-yet-undone command by `actor`; return marks touched."""
@@ -474,3 +579,110 @@ class Store:
                 (before, before, before),
             )
         return int(removed)
+
+    # -- plans -------------------------------------------------------------------
+
+    def get_plan(self, plan_id: str) -> Plan | None:
+        row = self.connection.execute("SELECT * FROM plans WHERE id = ?", (plan_id,)).fetchone()
+        return None if row is None else _row_plan(row)
+
+    def plans(self, done_since: int | None = None) -> list[Plan]:
+        """Live plans in order: open ones, and those done at or after `done_since`."""
+        rows = self.connection.execute(
+            "SELECT * FROM plans WHERE deleted = 0 AND (done_at IS NULL OR done_at >= ?) "
+            "ORDER BY position, created_at",
+            (done_since if done_since is not None else 2**62,),
+        ).fetchall()
+        return [_row_plan(row) for row in rows]
+
+    def all_plans(self) -> list[Plan]:
+        """Every plan including tombstones, for export and merge."""
+        rows = self.connection.execute("SELECT * FROM plans ORDER BY position, id").fetchall()
+        return [_row_plan(row) for row in rows]
+
+    def add_plan(self, text: str, planned: int | None) -> Plan:
+        row = self.connection.execute("SELECT MAX(position) FROM plans").fetchone()
+        position = (row[0] or 0) + 1
+        stamp = clock.now_ms()
+        plan = Plan(uuid.uuid4().hex, text, planned, position, stamp, stamp)
+        self.put_plan(plan)
+        return plan
+
+    def update_plan(self, plan_id: str, **changes: Any) -> Plan:
+        before = self.get_plan(plan_id)
+        if before is None:
+            raise StoreError(f"no plan {plan_id}")
+        after = replace(before, **changes, updated_at=max(clock.now_ms(), before.updated_at + 1))
+        self.put_plan(after)
+        return after
+
+    def reorder_plans(self, ids: list[str]) -> None:
+        """Give these plans positions 1, 2, … in this order."""
+        with self.transaction():
+            for position, plan_id in enumerate(ids, start=1):
+                self.update_plan(plan_id, position=float(position))
+
+    def put_plan(self, plan: Plan) -> None:
+        self.connection.execute(
+            """
+            INSERT INTO plans(id, text, planned, position, created_at, updated_at, done_at,
+                              deleted)
+            VALUES (:id, :text, :planned, :position, :created_at, :updated_at, :done_at,
+                    :deleted)
+            ON CONFLICT(id) DO UPDATE SET
+                text = excluded.text, planned = excluded.planned,
+                position = excluded.position, created_at = excluded.created_at,
+                updated_at = excluded.updated_at, done_at = excluded.done_at,
+                deleted = excluded.deleted
+            """,
+            {**asdict(plan), "deleted": int(plan.deleted)},
+        )
+
+    # -- focus checks -----------------------------------------------------------
+
+    def add_check(
+        self, at: int, mark_id: str, intent: str | None, app: str, answer: str = "none"
+    ) -> int:
+        if answer not in CHECK_ANSWERS:
+            raise StoreError(f"invalid answer {answer!r}")
+        cursor = self.connection.execute(
+            "INSERT INTO checks(at, mark_id, intent, app, answer) VALUES (?, ?, ?, ?, ?)",
+            (at, mark_id, intent, app, answer),
+        )
+        return int(cursor.lastrowid or 0)
+
+    def answer_check(self, check_id: int, answer: str) -> None:
+        if answer not in CHECK_ANSWERS:
+            raise StoreError(f"invalid answer {answer!r}")
+        self.connection.execute("UPDATE checks SET answer = ? WHERE id = ?", (answer, check_id))
+
+    def checks(self, start: int, end: int) -> list[Check]:
+        rows = self.connection.execute(
+            "SELECT * FROM checks WHERE at >= ? AND at < ? ORDER BY at, id", (start, end)
+        ).fetchall()
+        return [_row_check(row) for row in rows]
+
+    def checks_of(self, mark_id: str) -> list[Check]:
+        rows = self.connection.execute(
+            "SELECT * FROM checks WHERE mark_id = ? ORDER BY at, id", (mark_id,)
+        ).fetchall()
+        return [_row_check(row) for row in rows]
+
+    def confirmations(self, intent: str, app: str) -> int:
+        """How often you said `app` was part of a slice with this intention."""
+        row = self.connection.execute(
+            "SELECT COUNT(*) FROM checks WHERE answer = 'yes' AND app = ? "
+            "AND lower(intent) = lower(?)",
+            (app, intent),
+        ).fetchone()
+        return int(row[0])
+
+    def add_imported_check(self, check: Check) -> bool:
+        """Add an imported check unless the same question is already stored."""
+        exists = self.connection.execute(
+            "SELECT 1 FROM checks WHERE at = ? AND app = ?", (check.at, check.app)
+        ).fetchone()
+        if exists:
+            return False
+        self.add_check(check.at, check.mark_id, check.intent, check.app, check.answer)
+        return True

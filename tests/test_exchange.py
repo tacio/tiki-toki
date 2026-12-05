@@ -43,7 +43,7 @@ def test_jsonl_round_trip_is_lossless(stream: Stream, tmp_path: Path, day_start:
     populate(stream, day_start)
     lines = exported(stream.store, stream)
     header = json.loads(lines[0])
-    assert header["tiki_toki"] == 1
+    assert header["tiki_toki"] == 2
     assert header["daykeep"] == {"epoch": "1987-07-28T06:00:00Z", "day_length": 86400}
     assert any(json.loads(line).get("deleted") for line in lines[1:])
 
@@ -130,3 +130,42 @@ def test_daykeep_sums_our_export(stream: Stream, day_start: int) -> None:
     lines = out.getvalue().count("\n")
     assert abs(float(total) - float(stream.profile.duration(here))) <= 0.0001 * lines
     assert stream.profile.epoch == EPOCH
+
+
+def test_plans_and_checks_travel_with_the_record(
+    stream: Stream, tmp_path: Path, day_start: int
+) -> None:
+    populate(stream, day_start)
+    store = stream.store
+    plan = store.add_plan("write report", 1500)
+    store.add_plan("email", None)
+    store.update_plan(plan.id, done_at=day_start + 2000)
+    store.add_check(day_start + 1500, "m", "write report", "firefox", "no")
+    lines = exported(store, stream)
+    assert {json.loads(line).get("kind") for line in lines[1:]} == {
+        "mark", "plan", "check", "window"
+    }
+
+    copy = Store(tmp_path / "copy.sqlite3")
+    result = import_jsonl(copy, lines)
+    assert (result.plans, result.checks) == (2, 1)
+    assert exported(copy, stream)[1:] == lines[1:]
+    again = import_jsonl(copy, lines)
+    assert (again.plans, again.checks) == (0, 0)
+    # A plan changed on the other copy comes back; the stale one does not undo it.
+    copy.update_plan(plan.id, text="write the report")
+    assert import_jsonl(store, exported(copy, stream)).plans == 1
+    assert [p.text for p in store.plans(done_since=0)][0] == "write the report"
+    assert import_jsonl(copy, exported(store, stream)).plans == 0
+    copy.close()
+
+
+def test_reads_version_1_exports(store: Store) -> None:
+    mark = (
+        '{"kind": "mark", "id": "m1", "at": "2026-11-30T06:00:00Z", "presence": "here",'
+        ' "source": "you", "intent": "write report"}'
+    )
+    result = import_jsonl(store, ['{"tiki_toki": 1}', mark])
+    assert result.added == 1
+    imported = store.get_mark("m1")
+    assert imported is not None and imported.planned is None

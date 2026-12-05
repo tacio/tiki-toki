@@ -6,13 +6,11 @@ import ctypes.util
 import shutil
 import subprocess
 from collections.abc import Iterator
-from typing import TYPE_CHECKING
+from typing import Any
 
 from . import clock
-from .control import ControlError
-
-if TYPE_CHECKING:
-    from .cli import App
+from .config import Paths
+from .stream import Stream
 
 Check = tuple[bool, str, str]
 
@@ -36,9 +34,10 @@ def _run(command: list[str]) -> str | None:
     return result.stdout.strip() if result.returncode == 0 else None
 
 
-def checks(app: App) -> Iterator[Check]:
+def checks(paths: Paths, stream: Stream, daemon: dict[str, Any] | None) -> Iterator[Check]:
+    """`daemon` is the daemon's own status, or None when it is not reachable."""
     now = clock.now()
-    profile = app.profile
+    profile = stream.profile
     yield (
         True,
         "daykeep profile",
@@ -53,26 +52,25 @@ def checks(app: App) -> Iterator[Check]:
     else:
         yield True, "daykeep binary", "not installed (only needed for `daykeep -f` sums)"
 
-    settings = app.settings
+    settings = stream.settings
     yield (
         True,
         "settings",
-        f"{app.paths.config_file} · away after {profile.duration(settings.away_after)}, "
+        f"{paths.config_file} · away after {profile.duration(settings.away_after)}, "
         f"grace {profile.duration(settings.grace)}",
     )
-    started = app.stream.started()
+    started = stream.started()
     yield (
         started,
         "record",
-        f"{app.paths.database}" + ("" if started else " (stream not started yet)"),
+        f"{paths.database}" + ("" if started else " (stream not started yet)"),
     )
 
-    try:
-        status = app.client().call("status", timeout=1)
-        where = "away" if status.get("away") else "here"
-        yield True, "daemon", f"running (pid {status.get('pid')}), you are {where}"
-    except ControlError:
-        yield False, "daemon", f"not reachable at {app.paths.socket}"
+    if daemon is not None:
+        where = "away" if daemon.get("away") else "here"
+        yield True, "daemon", f"running (pid {daemon.get('pid')}), you are {where}"
+    else:
+        yield False, "daemon", f"not reachable at {paths.socket}"
 
     gtk = _gi("Gtk", "3.0")
     yield gtk, "GTK 3", "python3-gi with Gtk 3.0" if gtk else "install python3-gi gir1.2-gtk-3.0"
@@ -89,7 +87,7 @@ def checks(app: App) -> Iterator[Check]:
     xss = ctypes.util.find_library("Xss")
     yield bool(xss), "idle time", xss or "install libxss1"
 
-    unit = app.paths.config_file.parent.parent / "systemd" / "user" / "tiki-toki.service"
+    unit = paths.config_file.parent.parent / "systemd" / "user" / "tiki-toki.service"
     active = _run(["systemctl", "--user", "is-active", "tiki-toki.service"])
     yield (
         unit.exists(),
@@ -99,3 +97,18 @@ def checks(app: App) -> Iterator[Check]:
     bindings = _run(["dconf", "dump", "/org/mate/desktop/keybindings/"]) or ""
     hotkey = "tt prompt" in bindings or "tt' prompt" in bindings
     yield hotkey, "hotkey", "bound in MATE" if hotkey else "no MATE keybinding runs `tt prompt`"
+    old = [name for name in ("interrupt", "panel") if f"tt {name}'" in bindings]
+    yield (
+        not old,
+        "old hotkeys",
+        "none (the palette has them all)" if not old
+        else f"tt {' and tt '.join(old)} still bound; re-run scripts/install.sh --apply",
+    )
+    from .ops import locker
+
+    command = locker()
+    yield (
+        command is not None,
+        "away",
+        f"{' '.join(command)} locks the session" if command else "no screen locker found",
+    )

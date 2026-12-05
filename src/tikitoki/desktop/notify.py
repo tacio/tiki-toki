@@ -1,4 +1,5 @@
-"""The return nudge: after a long absence, offer to label it or resume.
+"""Notifications: after a long absence, offer to label it or resume; when a
+timebox is up, say so.
 
 It auto-dismisses and never asks twice; with dunst, click (or middle-click)
 the notification for the default action, or open its context menu for the rest.
@@ -17,7 +18,7 @@ LOGGER = logging.getLogger(__name__)
 TIMEOUT_MS = 20_000
 
 
-class Nudger:
+class Notifier:
     def __init__(self) -> None:
         self.notify: Any = None
         self.current: Any = None  # keep the notification alive for its actions
@@ -28,15 +29,12 @@ class Nudger:
             if Notify.init("Tiki-Toki"):
                 self.notify = Notify
         except (ImportError, ValueError):
-            LOGGER.warning("libnotify unavailable; return nudges are off")
+            LOGGER.warning("libnotify unavailable; time-up notifications are off")
 
-    def returned(
-        self,
-        title: str,
-        body: str,
-        label_it: Callable[[], None],
-        resume: tuple[str, Callable[[], None]] | None,
+    def tell(
+        self, title: str, body: str, actions: list[tuple[str, str, Callable[[], None]]]
     ) -> None:
+        """Show one notification, replacing the previous one; `actions` are (id, text, do)."""
         if self.notify is None:
             return
         if self.current is not None:
@@ -44,15 +42,13 @@ class Nudger:
                 self.current.close()
         notification = self.notify.Notification.new(title, body, "alarm-symbolic")
         notification.set_timeout(TIMEOUT_MS)
-        notification.add_action("default", "Label it…", lambda *_: label_it())
-        if resume is not None:
-            text, callback = resume
-            notification.add_action("resume", text, lambda *_: callback())
+        for action, text, callback in actions:
+            notification.add_action(action, text, lambda *_, do=callback: do())
         notification.connect("closed", lambda *_: self._closed(notification))
         try:
             notification.show()
         except Exception as error:
-            LOGGER.warning("could not show the nudge: %s", error)
+            LOGGER.warning("could not show the notification: %s", error)
             return
         self.current = notification
 

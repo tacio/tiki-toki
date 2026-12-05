@@ -4,7 +4,7 @@ import random
 
 import pytest
 
-from tikitoki import entry
+from tikitoki import ops
 from tikitoki.daykeep import Profile
 from tikitoki.store import Mark, Store, StoreError
 from tikitoki.stream import Slice, Stream, StreamError, build, summarize
@@ -72,32 +72,33 @@ def test_forgot_to_cut(stream: Stream, profile: Profile, day_start: int) -> None
     stream.ensure_genesis(day_start)
     stream.now("write report", day_start + 34560)  # .4000
     now = day_start + 44928  # .5200
-    outcome = entry.apply(stream, "@.45 browsing", "now", now)
-    assert outcome.keep_open
+    ops.split(stream, stream.current(), "@.45 browsing", now)
     report_slice = stream.back(1)
     assert (report_slice.intent, report_slice.end) == ("write report", day_start + 38880)
     drift = stream.current()
     assert (drift.start, drift.label, drift.intent) == (day_start + 38880, "browsing", None)
-    entry.apply(stream, "write report", "now", now + 30)
+    ops.now(stream, "write report", now + 30)
     assert stream.current().intent == "write report"
     assert stream.current().start == now + 30
     tiles(stream, now + 60)
 
 
-def test_entry_modes(stream: Stream, day_start: int) -> None:
+def test_label_and_split(stream: Stream, day_start: int) -> None:
     stream.ensure_genesis(day_start)
     stream.now("work", day_start + 1000)
-    entry.apply(stream, "deep work", "label", day_start + 2000)
+    ops.label(stream, stream.current(), "deep work")
     assert stream.current().label == "deep work"
-    entry.apply(stream, "sleep", "label-prev", day_start + 2000)
+    ops.label(stream, stream.back(1), "sleep")
     assert stream.back(1).label == "sleep"
-    earlier = stream.profile.stamp(day_start + 500)
-    entry.apply(stream, f"@{earlier} coffee", "label", day_start + 2000)
-    assert stream.back(1).label == "coffee"
+    with pytest.raises(ops.UsageError, match="type the label"):
+        ops.label(stream, stream.current(), "  ")
     with pytest.raises(StreamError):
-        entry.apply(stream, "@ nothing", "now", day_start + 2000)
-    with pytest.raises(StreamError):
-        entry.apply(stream, "  ", "label", day_start + 2000)
+        ops.split(stream, stream.current(), "@ nothing", day_start + 2000)
+    with pytest.raises(ops.UsageError, match="start with the moment"):
+        ops.split(stream, stream.current(), ".1 x", day_start + 2000)
+    outside = stream.profile.stamp(day_start + 500)
+    with pytest.raises(ops.UsageError, match="inside this slice"):
+        ops.split(stream, stream.current(), f"@{outside} x", day_start + 2000)
 
 
 def test_cut_refuses_future_and_before_the_stream(stream: Stream, day_start: int) -> None:
@@ -292,3 +293,93 @@ def test_back_from_an_interruption_says_what_the_slice_before_said(
     stream.interrupt(day_start + 4000)
     back = stream.interrupt(day_start + 4100)
     assert (back.intent, back.label) == ("write report", "browsing")
+
+
+# -- timeboxes -------------------------------------------------------------------------
+
+
+def test_an_intention_gets_the_default_box_unless_you_say(
+    stream: Stream, profile: Profile, day_start: int
+) -> None:
+    stream.ensure_genesis(day_start)
+    assert stream.settings.timebox == profile.parse_duration(".02") == 1728
+    part = stream.now("write report", day_start + 1000)
+    assert part.planned == stream.settings.timebox
+    assert part.left(day_start + 1100) == stream.settings.timebox - 100
+    assert stream.now("email", day_start + 2000, planned=600).planned == 600
+    assert stream.now("reading", day_start + 3000, planned=None).planned is None
+    assert stream.now(None, day_start + 4000).planned is None  # no intention, no box
+
+
+def test_set_box_and_undo(stream: Stream, day_start: int) -> None:
+    stream.ensure_genesis(day_start)
+    part = stream.now("write report", day_start + 1000)
+    longer = stream.set_box(part, 3000)
+    assert longer.planned == 3000 and longer.left(day_start + 5000) == -1000
+    stream.undo()
+    assert stream.current().planned == stream.settings.timebox
+    with pytest.raises(StreamError, match="longer than nothing"):
+        stream.set_box(part, 0)
+
+
+def test_an_interruption_pauses_the_box(stream: Stream, day_start: int) -> None:
+    stream.ensure_genesis(day_start)
+    stream.now("write report", day_start + 1000, planned=1500)
+    stream.interrupt(day_start + 1600)  # 600 of 1500 used
+    back = stream.interrupt(day_start + 2000)
+    assert (back.intent, back.planned) == ("write report", 900)
+    stream.interrupt(day_start + 2500)  # another 500
+    again = stream.interrupt(day_start + 2600)
+    assert again.planned == 400
+    stream.interrupt(day_start + 3500)  # over the box: nothing left, not negative
+    over = stream.interrupt(day_start + 3600)
+    assert over.planned == 0 and over.left(day_start + 3700) == -100
+
+
+def test_amending_a_fresh_cut_keeps_the_box_you_give(stream: Stream, day_start: int) -> None:
+    stream.ensure_genesis(day_start)
+    stream.now(None, day_start + 100)
+    part = stream.now("write report", day_start + 120, planned=900)
+    assert (part.start, part.planned) == (day_start + 100, 900)
+
+
+def test_needs_intention_between_ask_and_grace(stream: Stream, day_start: int) -> None:
+    settings = stream.settings
+    stream.ensure_genesis(day_start)
+    stream.now(None, day_start + 1000)
+    assert not stream.needs_intention(day_start + 1000 + settings.ask_blank_after - 1)
+    assert stream.needs_intention(day_start + 1000 + settings.ask_blank_after)
+    assert not stream.needs_intention(day_start + 1000 + settings.grace)
+    stream.now("write report", day_start + 1100)
+    assert not stream.needs_intention(day_start + 1000 + settings.ask_blank_after)
+    stream.interrupt(day_start + 1300)
+    assert not stream.needs_intention(day_start + 1300 + settings.ask_blank_after)
+
+
+def test_timeboxes_typed_in_the_prompt(stream: Stream, day_start: int) -> None:
+    stream.ensure_genesis(day_start)
+    now = day_start + 1000
+    part = ops.now(stream, "write report ~.04", now)
+    assert (part.intent, part.planned) == ("write report", 3456)
+    assert ops.box(stream, "+.01", now + 100) == "timebox .0500, .0488 left"
+    assert stream.current().planned == 3456 + 864 and stream.current().start == now
+    assert "over" not in ops.box(stream, ".005", now + 200)
+    assert stream.current().planned == 432
+    assert ops.box(stream, "none", now + 300) == "no timebox"
+    part = ops.now(stream, "reading ~none", now + 400)
+    assert (part.intent, part.planned) == ("reading", None)
+    for bad, error in (
+        ("x ~soon", "timebox like"),
+        ("x ~+.01", "extends the current slice"),
+        ("~.01", "goes with an intention"),
+    ):
+        with pytest.raises((StreamError, ops.UsageError), match=error):
+            ops.now(stream, bad, now + 500)
+
+
+def test_a_planned_task_brings_its_own_box(stream: Stream, day_start: int) -> None:
+    stream.ensure_genesis(day_start)
+    stream.store.add_plan("Write report", 3456)
+    assert stream.now("write report", day_start + 1000).planned == 3456
+    assert stream.now("write report", day_start + 2000, planned=600).planned == 600
+    assert stream.now("email", day_start + 3000).planned == stream.settings.timebox

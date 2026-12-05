@@ -1,11 +1,11 @@
-"""Plain-text views of the stream, shared by the CLI, the tray and the prompt."""
+"""Plain-text views of the stream, shared by the CLI, the tray and the palette."""
 
 from __future__ import annotations
 
 from collections.abc import Callable
 
 from . import evidence
-from .store import Store
+from .store import Check, Store
 from .stream import Piece, Slice, Stream, summarize
 
 WHAT_WIDTH = 34
@@ -30,8 +30,18 @@ def status(stream: Stream, now: int, hm: bool = False) -> str:
         flags.append("interrupted")
     elif part.intent and not part.label:
         flags.append("intended")
+    left = part.left(now) if part.presence == "here" else None
+    if left is not None:
+        flags.append(f"{fmt_box(stream, part.planned or 0, left, hm)}")
     tail = f"  [{', '.join(flags)}]" if flags else ""
     return f"since {profile.stamp(part.start)}  {length}  {what(part)}{tail}"
+
+
+def fmt_box(stream: Stream, planned: int, left: int, hm: bool = False) -> str:
+    fmt = stream.profile.hm if hm else stream.profile.duration
+    if left < 0:
+        return f"box {fmt(planned)}, over by {fmt(-left)}"
+    return f"box {fmt(planned)}, {fmt(left)} left"
 
 
 def tray_label(stream: Stream, now: int) -> str:
@@ -44,6 +54,11 @@ def tray_label(stream: Stream, now: int) -> str:
     name = part.name or "·"
     if len(name) > 24:
         name = name[:23] + "…"
+    left = part.left(now)
+    if left is not None:
+        if left < 0:
+            return f"{name} +{stream.profile.duration(-left)}"
+        return f"{name} {length}/{stream.profile.duration(part.planned or 0)}"
     return f"{name} {length}"
 
 
@@ -56,39 +71,68 @@ def _apps(store: Store, piece: Piece) -> str:
     )
 
 
-def day(stream: Stream, number: int, now: int, *, hm: bool = False, apps: bool = True) -> str:
+def day_header(stream: Stream, number: int) -> str:
     profile = stream.profile
-    pieces = stream.day(number, now)
+    return f"day {number:05d} · begins {profile.civil(profile.boundary(number))}"
+
+
+def day_line(stream: Stream, piece: Piece, now: int, *, hm: bool = False,
+             apps: bool = True) -> str:
+    """One slice of a day: start, length/box, where, what, and what the windows showed."""
+    profile = stream.profile
     fmt: Callable[[int], str] = profile.hm if hm else profile.duration
-    lines = [f"day {number:05d} · begins {profile.civil(profile.boundary(number))}"]
+    part = piece.slice
+    where = WHERE.get(part.presence, "    ")
+    detail = part.mark.source if part.presence == "away" else (
+        _apps(stream.store, piece) if apps else ""
+    )
+    running = " …" if part.end is None and piece.end == now else ""
+    boxed = part.planned is not None and part.presence == "here"
+    planned = f"/{fmt(part.planned or 0)}" if boxed else ""
+    return (
+        f"{profile.fraction(piece.start)}  {fmt(piece.length):>7}{planned:<8}  {where}  "
+        f"{what(part):<{WHAT_WIDTH}}  {detail}{running}".rstrip()
+    )
+
+
+def day_totals(stream: Stream, number: int, pieces: list[Piece], *,
+               hm: bool = False) -> list[str]:
+    profile = stream.profile
+    fmt: Callable[[int], str] = profile.hm if hm else profile.duration
+    total = summarize(pieces)
+    count = total.interruptions
+    lines = [
+        f"here {fmt(total.here)} · interrupted {fmt(total.interrupted)}"
+        f" ({count} time{'s' if count != 1 else ''}) · away {fmt(total.away)}",
+        f"  intended {fmt(total.intended)} · labelled after {fmt(total.labelled_after)}"
+        f" · unaccounted {fmt(total.unaccounted)} · relabelled {fmt(total.relabelled)}",
+    ]
+    checks = stream.store.checks(profile.boundary(number), profile.boundary(number + 1))
+    if checks:
+        lines.append(f"  {focus_line(checks)}")
+    for name, seconds in total.names.items():
+        lines.append(f"  {fmt(seconds):>7}  {name}")
+    return lines
+
+
+def day(stream: Stream, number: int, now: int, *, hm: bool = False, apps: bool = True) -> str:
+    pieces = stream.day(number, now)
+    lines = [day_header(stream, number)]
     if not pieces:
         lines.append("  (nothing recorded)")
         return "\n".join(lines)
-    for piece in pieces:
-        part = piece.slice
-        where = WHERE.get(part.presence, "    ")
-        detail = part.mark.source if part.presence == "away" else (
-            _apps(stream.store, piece) if apps else ""
-        )
-        running = " …" if part.end is None and piece.end == now else ""
-        lines.append(
-            f"  {profile.fraction(piece.start)}  {fmt(piece.length):>7}  {where}  "
-            f"{what(part):<{WHAT_WIDTH}}  {detail}{running}".rstrip()
-        )
-    total = summarize(pieces)
+    lines.extend("  " + day_line(stream, piece, now, hm=hm, apps=apps) for piece in pieces)
     lines.append("")
-    count = total.interruptions
-    lines.append(
-        f"here {fmt(total.here)} · interrupted {fmt(total.interrupted)}"
-        f" ({count} time{'s' if count != 1 else ''}) · away {fmt(total.away)}"
-    )
-    lines.append(
-        f"  intended {fmt(total.intended)} · labelled after {fmt(total.labelled_after)}"
-        f" · unaccounted {fmt(total.unaccounted)} · relabelled {fmt(total.relabelled)}"
-    )
-    for name, seconds in total.names.items():
-        lines.append(f"  {fmt(seconds):>7}  {name}")
+    lines.extend(day_totals(stream, number, pieces, hm=hm))
     return "\n".join(lines)
+
+
+def focus_line(checks: list[Check]) -> str:
+    counts = {answer: sum(c.answer == answer for c in checks) for answer in ("yes", "no", "none")}
+    return (
+        f"focus checks: {len(checks)} asked · {counts['yes']} part of it · "
+        f"{counts['no']} not · {counts['none']} unanswered"
+    )
 
 
 def evidence_view(stream: Stream, part: Slice, now: int) -> str:
@@ -106,6 +150,12 @@ def evidence_view(stream: Stream, part: Slice, now: int) -> str:
     lines.append("focus:")
     for app, title, seconds in titles[:12]:
         lines.append(f"  {profile.duration(seconds):>7}  {evidence.describe(app, title, 70)}")
+    checks = stream.store.checks_of(part.mark.id)
+    if checks:
+        lines.append(focus_line(checks) + ":")
+        said = {"yes": "part of it", "no": "not part of it", "none": "unanswered"}
+        for check in checks:
+            lines.append(f"  @{profile.stamp(check.at)}  {check.app}: {said[check.answer]}")
     points = evidence.switch_points(spans, part.start, end)
     if points:
         lines.append("switch points (newest first):")

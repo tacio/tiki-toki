@@ -37,13 +37,14 @@ def test_idle_cuts_at_last_input_and_returns_at_first(stream: Stream, day_start:
 
 def test_lock_during_idle_does_not_cut_twice(stream: Stream, day_start: int) -> None:
     presence = started(stream, day_start)
-    tick(presence, day_start + 1000, 400)
+    idle = stream.settings.away_after + 100
+    tick(presence, day_start + 1000, idle)
     presence.lock(day_start + 1001, True)
-    tick(presence, day_start + 1100, 500)
+    tick(presence, day_start + 1100, idle + 100)
     assert [m[2] for m in marks(stream)] == ["genesis", "idle"]
     assert presence.lock(day_start + 2000, False) is None  # unlocking needs input...
     returned = tick(presence, day_start + 2002, 1)  # ...which the next tick sees
-    assert returned is not None and returned.start == day_start + 600
+    assert returned is not None and returned.start == day_start + 1000 - idle
     assert marks(stream)[-1] == (day_start + 2001, "here", "back")
 
 

@@ -10,6 +10,11 @@ An interruption (a call, the cat, someone at the door) is a slice of its own,
 cut with one key and ended with the same key, which resumes what you were
 doing: the slice after it says what the slice before it said. It needs no
 label: how often and how long is the point. You can still label one later.
+
+An intention may carry a timebox, how long you meant to give it (pomodoro
+style; `settings.timebox` unless you say otherwise). When it is up you are
+asked what now; the stream never moves on by itself. An interruption pauses
+the box: the slice that resumes gets what was left of it.
 """
 
 from __future__ import annotations
@@ -23,6 +28,13 @@ from .daykeep import Profile
 from .store import Mark, Store
 
 SLICES_BACK = re.compile(r"^-(\d+)$")
+
+
+class _Default:
+    """`planned` left out: use the configured timebox."""
+
+
+DEFAULT_BOX = _Default()
 
 
 class StreamError(ValueError):
@@ -56,6 +68,16 @@ class Slice:
     @property
     def source(self) -> str:
         return self.mark.source
+
+    @property
+    def planned(self) -> int | None:
+        return self.mark.planned
+
+    def left(self, now: int) -> int | None:
+        """Seconds left in the timebox (negative once it is over), or None without one."""
+        if self.planned is None:
+            return None
+        return self.planned - self.length(now)
 
     @property
     def name(self) -> str | None:
@@ -200,19 +222,41 @@ class Stream:
 
     # -- your commands -------------------------------------------------------------
 
-    def now(self, intent: str | None, now: int, actor: str = "you") -> Slice:
+    def box(self, intent: str | None, planned: int | None | _Default) -> int | None:
+        """The timebox for a new intention: as given, else the one its plan has, else
+        the configured one."""
+        if intent is None:
+            return None
+        if not isinstance(planned, _Default):
+            return planned
+        wanted = intent.casefold()
+        for plan in self.store.plans():
+            if plan.planned is not None and plan.text.casefold() == wanted:
+                return plan.planned
+        return self.settings.timebox
+
+    def now(
+        self,
+        intent: str | None,
+        now: int,
+        actor: str = "you",
+        planned: int | None | _Default = DEFAULT_BOX,
+    ) -> Slice:
         """Cut the stream now and, optionally, declare what the new slice is for."""
         intent = clean(intent)
+        box = self.box(intent, planned)
         with self.store.change(actor):
             if not self.started():
-                mark = self.store.insert_mark(Mark.new(now, "here", actor, intent=intent))
+                mark = self.store.insert_mark(
+                    Mark.new(now, "here", actor, intent=intent, planned=box)
+                )
                 return Slice(mark, now, None)
             current = self.current()
             if current.start >= now:
                 # A slice cannot last zero seconds: this second's slice is the one.
                 if intent is None:
                     return current
-                mark = self.store.update_mark(current.mark.id, intent=intent)
+                mark = self.store.update_mark(current.mark.id, intent=intent, planned=box)
                 return Slice(mark, current.start, None)
             if (
                 intent
@@ -223,10 +267,33 @@ class Stream:
             ):
                 # Saying what you are doing just after a cut (yours, or coming
                 # back to the machine) amends that slice instead of leaving a sliver.
-                mark = self.store.update_mark(current.mark.id, intent=intent)
+                mark = self.store.update_mark(current.mark.id, intent=intent, planned=box)
                 return Slice(mark, current.start, None)
-            mark = self.store.insert_mark(Mark.new(now, "here", actor, intent=intent))
+            mark = self.store.insert_mark(
+                Mark.new(now, "here", actor, intent=intent, planned=box)
+            )
             return Slice(mark, now, None)
+
+    def set_box(self, part: Slice, planned: int | None, actor: str = "you") -> Slice:
+        """Give a slice a timebox, change it, or (None) take it away."""
+        if planned is not None and part.presence != "here":
+            raise StreamError("only a slice at the machine has a timebox")
+        if planned is not None and planned <= 0:
+            raise StreamError("a timebox must be longer than nothing")
+        with self.store.change(actor):
+            mark = self.store.update_mark(part.mark.id, planned=planned)
+        return Slice(mark, part.start, part.end)
+
+    def needs_intention(self, now: int) -> bool:
+        """Whether the slice you are in should be asked what it is for: at the machine,
+        nothing said about it, old enough to have settled but still within the grace."""
+        if not self.started():
+            return False
+        part = self.current()
+        if part.presence != "here" or part.intent or part.label:
+            return False
+        age = part.length(now)
+        return self.settings.ask_blank_after <= age < self.settings.grace
 
     def cut(self, at: int, text: str | None, now: int, actor: str = "you") -> Slice:
         """Split the slice containing `at`; `text` describes the part from `at` on.
@@ -242,7 +309,9 @@ class Stream:
                 if text is None:
                     return target
                 if declared and target.intent is None and target.presence == "here":
-                    mark = self.store.update_mark(target.mark.id, intent=text)
+                    mark = self.store.update_mark(
+                        target.mark.id, intent=text, planned=self.box(text, DEFAULT_BOX)
+                    )
                 else:
                     mark = self.store.update_mark(target.mark.id, label=text)
                 return Slice(mark, target.start, target.end)
@@ -250,7 +319,10 @@ class Stream:
             intent = text if declared and presence == "here" else None
             label = None if intent else text
             mark = self.store.insert_mark(
-                Mark.new(at, presence, actor, intent=intent, label=label)
+                Mark.new(
+                    at, presence, actor, intent=intent, label=label,
+                    planned=self.box(intent, DEFAULT_BOX),
+                )
             )
             return Slice(mark, at, target.end)
 
@@ -265,8 +337,12 @@ class Stream:
             raise StreamError(
                 "an intention is declared when a slice starts; label this one instead"
             )
+        intent_text = clean(intent)
+        planned = part.planned
+        if part.intent is None and planned is None:
+            planned = self.box(intent_text, DEFAULT_BOX)
         with self.store.change(actor):
-            mark = self.store.update_mark(part.mark.id, intent=clean(intent))
+            mark = self.store.update_mark(part.mark.id, intent=intent_text, planned=planned)
         return Slice(mark, part.start, part.end)
 
     def merge(self, part: Slice, actor: str = "you") -> None:
@@ -306,11 +382,15 @@ class Stream:
             if current.start >= now:
                 raise StreamError("a slice began this very second; press it again")
             if current.presence == "interrupted":
-                before = self.resumable()
+                before = self._resumable_slice()
                 intent = before.intent if before else None
                 label = before.label if before else None
+                planned = None
+                if before is not None and before.planned is not None and before.end is not None:
+                    # The interruption paused the box: what was left of it carries on.
+                    planned = max(before.planned - before.length(before.end), 0)
                 mark = self.store.insert_mark(
-                    Mark.new(now, "here", actor, intent=intent, label=label)
+                    Mark.new(now, "here", actor, intent=intent, label=label, planned=planned)
                 )
             else:
                 mark = self.store.insert_mark(Mark.new(now, "interrupted", actor))
@@ -322,14 +402,22 @@ class Stream:
         None if that slice was away: after an absence, what you do next is for
         you to say.
         """
-        for mark in reversed(self.store.last_marks(lookback)[:-1]):
+        before = self._resumable_slice(lookback)
+        return before.mark if before else None
+
+    def _resumable_slice(self, lookback: int = 8) -> Slice | None:
+        marks = self.store.last_marks(lookback)
+        for index in range(len(marks) - 2, -1, -1):
+            mark = marks[index]
             if mark.presence == "interrupted":
                 continue
-            return mark if mark.presence == "here" else None
+            if mark.presence != "here":
+                return None
+            return Slice(mark, mark.at, marks[index + 1].at)
         return None
 
     def intent_to_resume(self) -> str | None:
-        """What the return nudge offers to resume: the intention of `resumable`."""
+        """What you were on before you left: the intention of `resumable`."""
         before = self.resumable()
         return before.intent if before else None
 
