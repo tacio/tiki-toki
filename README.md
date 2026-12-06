@@ -80,7 +80,7 @@ mark to the next; the last one is still running.
 
 ## Daily use
 
-Press Ctrl+Alt+Space. The palette opens on *Home*: where you are (the slice,
+Press the right Win key. The palette opens on *Home*: where you are (the slice,
 its timebox, the plan you are on) and five actions. Press a key, or move with
 the arrows and press Enter, or click. Esc goes back one screen, and closes the
 palette from Home. Each action has exactly one place:
@@ -177,12 +177,13 @@ scripts/install.sh --uninstall
 
 It installs `tt` into `~/.local/bin` (an environment that sees the system
 PyGObject), a systemd user service started at login by an autostart entry,
-and one MATE keybinding in the first free custom slot: Ctrl+Alt+Space runs
-`tt prompt`, which opens the palette. Set `HOTKEY='<Primary><Alt>t'` to choose
-another; it never takes a key that is already bound. An upgrade removes the
-Ctrl+Alt+I and Ctrl+Alt+P bindings of earlier versions (both are in the palette
-now). (Super combinations do not work on Linux
-Mint while mintmenu holds the Super key.) Your data stays in
+and one MATE keybinding in the first free custom slot: the right Win key on
+its own runs `tt prompt`, which opens the palette. Set `HOTKEY='<Primary><Alt>t'`
+to choose another; it never takes a key that is already bound. An upgrade moves
+the palette off Ctrl+Alt+Space, the hotkey of earlier versions, and removes
+their Ctrl+Alt+I and Ctrl+Alt+P bindings (both are in the palette now). (Left
+Win combinations do not work on Linux Mint while mintmenu holds the left Win
+key; it leaves the right one alone.) Your data stays in
 `~/.local/share/tiki-toki`; an upgrade that changes its schema first saves a
 copy in `backups/`. `tt doctor` checks the pieces.
 

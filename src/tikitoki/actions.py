@@ -15,7 +15,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-HOTKEY_LABEL = "Ctrl+Alt+Space"
+HOTKEY_LABEL = "Right Win"
 
 
 @dataclass(frozen=True)

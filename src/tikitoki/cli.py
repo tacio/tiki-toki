@@ -359,7 +359,7 @@ def parser() -> argparse.ArgumentParser:
     forget.add_argument("--before", required=True, metavar="DAY")
     forget.set_defaults(run=cmd_forget)
 
-    prompt = sub.add_parser("prompt", help="open the palette (bound to Ctrl+Alt+Space)")
+    prompt = sub.add_parser("prompt", help="open the palette (bound to the right Win key)")
     prompt.set_defaults(run=cmd_prompt)
 
     daemon = sub.add_parser("daemon", help="run the background service")

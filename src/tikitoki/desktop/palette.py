@@ -1,4 +1,4 @@
-"""The palette: Ctrl+Alt+Space opens it on Home, showing where you are and the
+"""The palette: the right Win key opens it on Home, showing where you are and the
 actions with their keys. It draws what `menu.Menu` says and hands it the keys;
 what each key does lives there, free of GTK.
 

@@ -4,8 +4,9 @@
 #   scripts/install.sh --apply    install (or upgrade) and start the service
 #   scripts/install.sh --uninstall
 # HOTKEY='<Primary><Alt>t' scripts/install.sh --apply   chooses another hotkey for the palette.
-# It is the only hotkey: everything else is in the palette. An upgrade removes the
-# older `tt interrupt` and `tt panel` hotkeys.
+# It is the only hotkey: everything else is in the palette. An upgrade moves the
+# palette off Ctrl+Alt+Space (the earlier default) and removes the older
+# `tt interrupt` and `tt panel` hotkeys.
 set -euo pipefail
 
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
@@ -25,8 +26,11 @@ AUTOSTART=$CONFIG_HOME/autostart/tiki-toki.desktop
 UNIT=$SYSTEMD_HOME/tiki-toki.service
 VENV=$DATA_HOME/tiki-toki/venv
 CONFIG=$CONFIG_HOME/tiki-toki/config
-# Ctrl+Alt+Space: on Linux Mint, mintmenu grabs Super, so Super+key combos never arrive.
-HOTKEY=${HOTKEY:-<Primary><Alt>space}
+# The right Win key on its own: on Linux Mint, mintmenu grabs the left one (Super_L),
+# so Super+key combos never arrive, but it leaves Super_R alone.
+HOTKEY=${HOTKEY:-Super_R}
+# The default of earlier versions; an upgrade rebinds a palette slot still on it.
+OLD_HOTKEY="<Primary><Alt>space"
 # Hotkeys of earlier versions, now actions in the palette (I, and More → P).
 RETIRED="interrupt panel"
 KEYS=/org/mate/desktop/keybindings
@@ -62,7 +66,9 @@ hotkey_taken() {
 preview_hotkey() {
     local slot
     slot=$(our_slot "$1")
-    if [[ -n "$slot" ]]; then
+    if [[ -n "$slot" && "$(dconf read "$KEYS/$slot/binding")" == "'$OLD_HOTKEY'" && "$2" != "$OLD_HOTKEY" ]]; then
+        echo "  Hotkey:    $KEYS/$slot runs tt $1 on $OLD_HOTKEY; moved to $2"
+    elif [[ -n "$slot" ]]; then
         echo "  Hotkey:    $KEYS/$slot already runs tt $1 ($(dconf read "$KEYS/$slot/binding"))"
     elif have_dconf; then
         echo "  Hotkey:    $2 → tt $1, in $KEYS/$(free_slot)"
@@ -75,7 +81,14 @@ preview_hotkey() {
 bind_hotkey() {
     local slot
     slot=$(our_slot "$1")
-    if [[ -n "$slot" ]]; then
+    if [[ -n "$slot" && "$(dconf read "$KEYS/$slot/binding")" == "'$OLD_HOTKEY'" && "$2" != "$OLD_HOTKEY" ]]; then
+        if hotkey_taken "$2"; then
+            echo "Hotkey $2 is already in use; the palette stays on $OLD_HOTKEY"
+        else
+            dconf write "$KEYS/$slot/binding" "'$2'"
+            echo "Hotkey: moved tt $1 from $OLD_HOTKEY to $2 ($KEYS/$slot)"
+        fi
+    elif [[ -n "$slot" ]]; then
         echo "Hotkey already set: $(dconf read "$KEYS/$slot/binding") runs tt $1"
     elif hotkey_taken "$2"; then
         echo "Hotkey $2 is already in use; set $4=… and re-run, or bind '$BIN_HOME/tt $1' yourself"

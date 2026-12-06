@@ -2,7 +2,7 @@
 
 It shows the slice you are in and its timebox, and the plan list in your order,
 with the plan you are on highlighted. It is for glancing: you add and start
-plans in the palette (Ctrl+Alt+Space, P). It never starts anything. Click the
+plans in the palette (Right Win, P). It never starts anything. Click the
 header (or More → Fold plan panel) to fold it into a thin strip that shows only
 the time left.
 
