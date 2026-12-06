@@ -7,7 +7,7 @@ palette, the panel's hint and the tray take their keys and labels from here.
     Home  N Now · I Interrupt · A Away · P Plan · M More
     Plan  A Add · Enter start now · Space done · Del remove · Alt+↑↓ move
     More  D Day · U Undo · E Export · I Import · F Forget · C Config · R Restart
-          K Doctor · P Panel · Q Asking
+          K Doctor · P Panel · Q Asking · X Ignore
     Day   L Label · B Timebox · S Split · J Join · V Move · E Evidence · ←→ day · H h:m
 """
 
@@ -50,6 +50,7 @@ ACTIONS: tuple[Action, ...] = (
     Action("doctor", "more", "k", "Doctor", ("doctor",)),
     Action("panel", "more", "p", "Fold plan panel", ("panel",), service=True),
     Action("asking", "more", "q", "Pause asking", service=True),
+    Action("ignore", "more", "x", "Ignore the window you were on…", ("ignore",), service=True),
     Action("label", "day", "l", "Label…", ("label",)),
     Action("box", "day", "b", "Timebox…", ("box",)),
     Action("split", "day", "s", "Split at…", ("cut",)),

@@ -246,6 +246,17 @@ def cmd_config(app: App, args: argparse.Namespace) -> None:
     print(f"{path}: `tt restart` applies your changes")
 
 
+def cmd_ignore(app: App, args: argparse.Namespace) -> None:
+    if args.app is None:
+        if args.remove:
+            raise UsageError("say which application to stop ignoring")
+        print(ops.ignored(app.paths))
+        return
+    print(ops.ignore(app.paths, args.app, remove=args.remove))
+    with contextlib.suppress(ControlError, ValueError):
+        app.client().call("reload-ignored", timeout=1)
+
+
 def cmd_restart(app: App, args: argparse.Namespace) -> None:
     ops.restart()
     print("restarting the service")
@@ -372,6 +383,15 @@ def parser() -> argparse.ArgumentParser:
     config.add_argument("--edit", action="store_true",
                         help="open your config in $VISUAL/$EDITOR (created if missing)")
     config.set_defaults(run=cmd_config)
+
+    ignore = sub.add_parser(
+        "ignore", help="windows of APP are no evidence of anything (alone: list them)",
+        description="APP is a window class as `tt evidence` shows it, e.g. Blueman-manager. "
+        "With the window in focus, the palette's More → X ignores it without typing.",
+    )
+    ignore.add_argument("app", nargs="?", metavar="APP")
+    ignore.add_argument("-r", "--remove", action="store_true", help="count APP as evidence again")
+    ignore.set_defaults(run=cmd_ignore)
 
     restart = sub.add_parser("restart", help="restart the service, e.g. after a config change")
     restart.set_defaults(run=cmd_restart)

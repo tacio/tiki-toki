@@ -79,6 +79,7 @@ mark to the next; the last one is still running.
   you switched, and never labels anything by itself. The desktop's own controls
   (the menu, the panel, the volume, bluetooth and network applets; `ignored_apps`)
   are not evidence at all: opening one leaves focus on the window you came from.
+  To add one, open the palette over it and press M X, or `tt ignore APP`.
 
 ## Daily use
 
@@ -103,6 +104,7 @@ M  More
      E Export…  I Import…  F Forget window evidence…
      C Edit config  ·  R Restart service  ·  K Doctor
      P Fold plan panel  ·  Q Pause asking
+     X Ignore the window you were on (it is no evidence of anything)
 ```
 
 An interruption is one key, I, with no typing. Press it again when it is over
@@ -158,6 +160,7 @@ $ tt undo                    # revert your last change to the slices
 $ tt day                     # today: slices, evidence, totals
 $ tt day -1 --hm             # yesterday, in hours and minutes
 $ tt evidence                # focus and switch points of this slice
+$ tt ignore Blueman-manager  # never evidence (alone: list; --remove to undo)
 $ tt export > record.jsonl   # everything, lossless
 $ tt import record.jsonl     # merge it back (idempotent)
 $ tt export --format daykeep --name lunch | daykeep -s --hm

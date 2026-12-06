@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import entry, juggle, report
-from .config import EXAMPLE, Paths
+from .config import EXAMPLE, Paths, listed
 from .daykeep import DaykeepError
 from .exchange import ImportReport, atomic_write, export_daykeep, export_jsonl, import_jsonl
 from .plan import PlanList
@@ -344,6 +344,47 @@ def ensure_config(paths: Paths) -> Path:
     if not paths.config_file.exists():
         atomic_write(paths.config_file, EXAMPLE)
     return paths.config_file
+
+
+def ignored(paths: Paths) -> str:
+    names = listed(paths.config_file, "ignored_apps")
+    return "ignored: " + (", ".join(names) if names else "nothing")
+
+
+def ignore(paths: Paths, app: str, *, remove: bool = False) -> str:
+    """Add an application to `ignored_apps` in your config, or take it out."""
+    name = app.strip()
+    if not name or "," in name or "#" in name or "\n" in name:
+        raise UsageError(f"not an application name: {app!r}")
+    path = ensure_config(paths)
+    names = listed(path, "ignored_apps")
+    there = any(other.lower() == name.lower() for other in names)
+    if remove:
+        if not there:
+            return f"{name} is not ignored"
+        names = [other for other in names if other.lower() != name.lower()]
+        message = f"{name} counts as evidence again"
+    else:
+        if there:
+            return f"{name} is already ignored"
+        names.append(name)
+        message = f"ignoring {name}: its windows are no evidence of anything"
+    _set_setting(path, "ignored_apps", ", ".join(names) or "none")
+    return message
+
+
+def _set_setting(path: Path, key: str, value: str) -> None:
+    """Rewrite the line setting `key` (or add one), keeping the rest of the file."""
+    lines = path.read_text(encoding="utf-8").splitlines()
+    for index in reversed(range(len(lines))):
+        line = lines[index].strip()
+        name, separator, _ = line.partition("=")
+        if separator and not line.startswith("#") and name.strip() == key:
+            lines[index] = f"{key} = {value}"
+            break
+    else:
+        lines.append(f"{key} = {value}")
+    atomic_write(path, "\n".join(lines) + "\n")
 
 
 def restart() -> None:

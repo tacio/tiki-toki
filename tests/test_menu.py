@@ -9,7 +9,7 @@ from typing import Any
 import pytest
 
 from tikitoki import menu as palette
-from tikitoki.config import Paths
+from tikitoki.config import Paths, listed
 from tikitoki.menu import ConfirmFrame, DayFrame, Menu, PlanFrame, Reply, TextFrame, TextView
 from tikitoki.stream import Stream
 
@@ -19,6 +19,8 @@ class FakeHost:
         self.on = True
         self.open = True
         self.changes = 0
+        self.app: str | None = "Blueman-manager"
+        self.reloads = 0
 
     def asking(self) -> bool:
         return self.on
@@ -38,6 +40,12 @@ class FakeHost:
 
     def status(self) -> dict[str, Any]:
         return {"pid": 1, "away": False}
+
+    def focused_app(self) -> str | None:
+        return self.app
+
+    def reload_ignored(self) -> None:
+        self.reloads += 1
 
 
 class Clock:
@@ -234,6 +242,22 @@ def test_config_is_created_and_opened(stream: Stream, tmp_path: Path, day_start:
     m = make(stream, tmp_path, day_start + 100, opened)
     keys(m, "m", "c")
     assert opened[1].read_text() == "timebox = .04\n"  # never overwritten
+
+
+def test_ignore_the_window_you_were_on(stream: Stream, tmp_path: Path, day_start: int,
+                                       opened: list[Path]) -> None:
+    stream.ensure_genesis(day_start)
+    host = FakeHost()
+    m = make(stream, tmp_path, day_start + 100, opened, host)
+    keys(m, "m")
+    assert {row.key: row.text for row in m.view().rows}["X"].startswith("Ignore Blueman-manager")
+    assert keys(m, "x") is Reply.HANDLED and isinstance(m.frame, ConfirmFrame)
+    assert keys(m, "return") is Reply.CLOSE and host.reloads == 1
+    assert "Blueman-manager" in listed(m.paths.config_file, "ignored_apps")
+
+    host.app = None
+    m = make(stream, tmp_path, day_start + 100, opened, host)
+    assert keys(m, "m", "x") is Reply.HANDLED and m.error and len(m.stack) == 2
 
 
 def test_export_asks_for_a_file(stream: Stream, tmp_path: Path, day_start: int,

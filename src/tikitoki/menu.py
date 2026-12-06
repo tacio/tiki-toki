@@ -48,6 +48,8 @@ class Host(Protocol):
     def toggle_panel(self) -> bool: ...
     def changed(self) -> None: ...
     def status(self) -> dict[str, Any]: ...
+    def focused_app(self) -> str | None: ...
+    def reload_ignored(self) -> None: ...
 
 
 @dataclass
@@ -464,6 +466,10 @@ class Menu:
             return "Open plan panel"
         if action.id == "asking" and self.host is not None and not self.host.asking():
             return "Resume asking"
+        if action.id == "ignore" and self.host is not None:
+            app = self.host.focused_app()
+            if app is not None:
+                return f"Ignore {app}… (not evidence of anything)"
         return action.label
 
     # -- the actions ---------------------------------------------------------------------------
@@ -689,6 +695,26 @@ class Menu:
         assert self.host is not None
         self.host.set_asking(not self.host.asking())
         return Reply.CLOSE
+
+    def do_ignore(self) -> Reply:
+        assert self.host is not None
+        app = self.host.focused_app()
+        if app is None:
+            self.tell("No window was in focus to ignore", error=True)
+            return Reply.HANDLED
+        host = self.host
+
+        def confirm() -> Reply:
+            message = ops.ignore(self.paths, app)
+            host.reload_ignored()
+            return self._done(message)
+
+        return self.push(ConfirmFrame(
+            "Ignore", question=f"Ignore {app}?\n\nIts windows stop being evidence: they are "
+            "not recorded, not a switch, and never asked about. Focus stays on the window "
+            f"you came from.\n\nTo take it back: tt ignore --remove {app}",
+            confirm=confirm,
+        ))
 
     # day
 

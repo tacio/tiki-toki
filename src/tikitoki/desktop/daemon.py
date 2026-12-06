@@ -22,6 +22,7 @@ import signal
 import socket
 import time
 from collections.abc import Callable
+from dataclasses import replace
 from typing import IO, Any
 
 import gi
@@ -428,6 +429,18 @@ class Daemon:
     def status(self) -> dict[str, Any]:
         return {"pid": os.getpid(), "away": self.presence.away, "status": self._status_text()}
 
+    def focused_app(self) -> str | None:
+        focused = self.windows.focused() if hasattr(self, "windows") else None
+        return focused[0] if focused is not None else None
+
+    def reload_ignored(self) -> None:
+        """Apply `ignored_apps` from the config file now, without a restart."""
+        fresh = Settings.load(self.profile, self.paths.config_file)
+        self.settings = replace(self.settings, ignored_apps=fresh.ignored_apps)
+        if hasattr(self, "windows"):
+            self.windows.ignore_changed(self.settings)
+        LOGGER.info("ignoring %s", ", ".join(sorted(fresh.ignored_apps)) or "nothing")
+
     # -- control socket ------------------------------------------------------------------------
 
     def _accept(self, _fd: int, _condition: Any) -> bool:
@@ -448,6 +461,9 @@ class Daemon:
             return True
         if command == "panel":
             return self.toggle_panel()
+        if command == "reload-ignored":
+            self.reload_ignored()
+            return True
         if command == "prompt":
             def show() -> bool:
                 self.show_palette()

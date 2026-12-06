@@ -79,6 +79,7 @@ untitled_apps = {BROWSERS}
 # bluetooth applets): focusing one leaves focus on the window you came from, so
 # it is never recorded, never a switch, and never asked about.
 # Comma-separated window classes, any case (`tt evidence` shows them); none = ignore nothing.
+# The palette's More → X adds the window you were on, `tt ignore APP` any application.
 ignored_apps = {SYSTEM_APPS}
 
 # How long an intention is meant to take unless you say so (`write report ~.04`).
@@ -219,6 +220,14 @@ class Settings:
         if not self.window_titles:
             return False
         return not any(name and name.lower() in self.untitled_apps for name in classes)
+
+
+def listed(path: Path, key: str) -> list[str]:
+    """The names a list setting holds in your config (its default if unset), as written."""
+    value = _read(path).get(key, DEFAULTS[key])
+    if value.strip().lower() == "none":
+        return []
+    return [name.strip() for name in value.split(",") if name.strip()]
 
 
 def _names(value: str) -> frozenset[str]:

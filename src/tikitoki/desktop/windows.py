@@ -145,6 +145,15 @@ class WindowWatcher:
         if focused is not None and self._workplace():
             self._settle(*focused, False)
 
+    def ignore_changed(self, settings: Settings) -> None:
+        """The ignore list changed: stop keeping the window in focus if it is now on it."""
+        self.settings = settings
+        if self.identity is not None and settings.ignores(self.identity[0]):
+            with self.store.transaction():
+                self._close(self.now())
+            self.identity = None
+        self.observe()
+
     def extend(self) -> None:
         if self.span is not None:
             self.store.extend_span(self.span, self.now())

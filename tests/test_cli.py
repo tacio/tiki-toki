@@ -173,6 +173,30 @@ def test_undo_dry_run_changes_nothing(tt: Run) -> None:
     assert "label back to none (now c)" in out
 
 
+def test_ignore_keeps_your_config_and_reaches_the_service(
+    tt: Run, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls: list[str] = []
+    monkeypatch.setattr("tikitoki.control.Client.call",
+                        lambda self, command, *a, **k: calls.append(command))
+    config = tmp_path / "config" / "tiki-toki" / "config"
+    config.parent.mkdir(parents=True)
+    config.write_text("# mine\ntimebox = .04\nignored_apps = MintMenu.py\n")
+    assert tt("ignore", "CopyQ")[1] == "ignoring CopyQ: its windows are no evidence of anything\n"
+    assert config.read_text() == "# mine\ntimebox = .04\nignored_apps = MintMenu.py, CopyQ\n"
+    assert calls == ["reload-ignored"]
+    assert "already ignored" in tt("ignore", "copyq")[1]
+    assert tt("ignore")[1] == "ignored: MintMenu.py, CopyQ\n"
+    tt("ignore", "--remove", "mintmenu.py")
+    tt("ignore", "-r", "CopyQ")
+    assert config.read_text().endswith("ignored_apps = none\n")
+    assert tt("ignore", "a, b")[0] == 2
+
+    config.write_text("timebox = .04\n")  # unset: the defaults, then one more
+    tt("ignore", "CopyQ")
+    assert "Blueman-manager" in config.read_text() and config.read_text().startswith("timebox")
+
+
 def test_config_edit_creates_it_once(
     tt: Run, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
