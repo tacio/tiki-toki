@@ -28,6 +28,20 @@ def test_untitled_apps_is_configurable(profile: Profile, tmp_path: Path) -> None
     assert everyone.keeps_title("Brave-browser", "brave-browser")
 
 
+def test_desktop_controls_are_ignored_by_default(settings: Settings) -> None:
+    assert settings.ignores("MintMenu.py", "mintmenu.py")
+    assert settings.ignores(None, "mate-volume-control-status-icon")
+    assert settings.ignores("Blueman-manager", "blueman-manager")
+    assert not settings.ignores("com.mitchellh.ghostty", "ghostty")
+
+
+def test_ignored_apps_is_configurable(profile: Profile, tmp_path: Path) -> None:
+    mine = _settings(profile, tmp_path, "ignored_apps = CopyQ\n")
+    assert mine.ignores("copyq", None) and not mine.ignores("MintMenu.py")
+    nothing = _settings(profile, tmp_path, "ignored_apps = none\n")
+    assert not nothing.ignores("MintMenu.py", "mintmenu.py")
+
+
 def test_window_titles_no_keeps_no_title(profile: Profile, tmp_path: Path) -> None:
     off = _settings(profile, tmp_path, "window_titles = no\nuntitled_apps = none\n")
     assert not off.keeps_title("Gedit", "gedit")

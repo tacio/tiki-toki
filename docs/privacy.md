@@ -20,7 +20,9 @@ permissions). Tiki-Toki makes no network connections.
   same application apart while they are open). Browsers are the exception: a browser's window title is its
   active tab's page title, so browsers (listed in `untitled_apps`) are kept by
   name only. Set `window_titles = no` in `~/.config/tiki-toki/config` to keep
-  only the application for every window. Nothing is recorded while you are away.
+  only the application for every window. Windows of the applications in
+  `ignored_apps` (the menu, panel, volume, bluetooth and network applets by
+  default) are not recorded at all. Nothing is recorded while you are away.
 - **Heartbeat**: the last moment the service was running, so a crash or power
   loss shows up as time away instead of disappearing.
 

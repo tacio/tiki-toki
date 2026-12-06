@@ -76,7 +76,9 @@ mark to the next; the last one is still running.
   that starts the wait over. The palette you open yourself takes keys at once.
 - **Window evidence** (application and title of the focused window; browsers
   by name only, since their title is the open tab's) is kept apart from what you declare. It shows what a slice looked like and where
-  you switched, and never labels anything by itself.
+  you switched, and never labels anything by itself. The desktop's own controls
+  (the menu, the panel, the volume, bluetooth and network applets; `ignored_apps`)
+  are not evidence at all: opening one leaves focus on the window you came from.
 
 ## Daily use
 

@@ -17,6 +17,14 @@ from .daykeep import DaykeepError, Profile
 # Window classes (as Wnck reports them) of common browsers.
 BROWSERS = "Brave-browser, firefox, Google-chrome, Chromium, Microsoft-edge, Vivaldi-stable, Opera"
 
+# Window classes of the desktop's own controls on Linux Mint MATE: the menu, the
+# panel, and the sound, bluetooth and network applets and their windows.
+SYSTEM_APPS = (
+    "MintMenu.py, Mate-panel, Mate-volume-control-status-icon, Mate-volume-control,"
+    " Blueman-applet, Blueman-manager, Blueman-adapters, Blueman-services, Blueman-tray,"
+    " Nm-applet, Nm-connection-editor"
+)
+
 DEFAULTS: dict[str, str] = {
     # Idle this long at the machine and the stream is cut as "away" at your last input.
     "away_after": ".005",
@@ -27,6 +35,8 @@ DEFAULTS: dict[str, str] = {
     # Applications whose titles are never kept, even with window_titles = yes.
     # A browser's title is its active tab's page title.
     "untitled_apps": BROWSERS,
+    # Applications that are not evidence of anything: focusing one is not a switch.
+    "ignored_apps": SYSTEM_APPS,
     # How long an intention is meant to take unless you say (`text ~.04`); none = no box.
     "timebox": ".02",
     # Warn this long before a timebox is up (a notification, the tray says what is left).
@@ -64,6 +74,12 @@ window_titles = yes
 # Applications kept by name only, never with their titles (browsers: tab titles).
 # Comma-separated window classes, any case; `none` keeps every title.
 untitled_apps = {BROWSERS}
+
+# Applications that are not evidence of anything (the menu, the volume and
+# bluetooth applets): focusing one leaves focus on the window you came from, so
+# it is never recorded, never a switch, and never asked about.
+# Comma-separated window classes, any case (`tt evidence` shows them); none = ignore nothing.
+ignored_apps = {SYSTEM_APPS}
 
 # How long an intention is meant to take unless you say so (`write report ~.04`).
 # When it is up you are asked what now; nothing moves on by itself. none = no box.
@@ -147,6 +163,7 @@ class Settings:
     grace: int
     window_titles: bool
     untitled_apps: frozenset[str]
+    ignored_apps: frozenset[str]
     timebox: int | None
     box_warn: int | None
     sound: bool
@@ -170,6 +187,7 @@ class Settings:
                 grace=profile.parse_duration(raw["grace"]),
                 window_titles=_flag(raw["window_titles"]),
                 untitled_apps=_names(raw["untitled_apps"]),
+                ignored_apps=_names(raw["ignored_apps"]),
                 timebox=_optional_duration(profile, raw["timebox"]),
                 box_warn=_optional_duration(profile, raw["box_warn"]),
                 sound=_flag(raw["sound"]),
@@ -191,6 +209,10 @@ class Settings:
     def trusts(self, app: str) -> bool:
         """Whether focus checks leave this application alone."""
         return app.lower() in self.trusted_apps
+
+    def ignores(self, *classes: str | None) -> bool:
+        """Whether a window with these class names is no evidence of anything."""
+        return any(name and name.lower() in self.ignored_apps for name in classes)
 
     def keeps_title(self, *classes: str | None) -> bool:
         """Whether a window with these class names may be recorded with its title."""

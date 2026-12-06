@@ -77,6 +77,10 @@ class WindowWatcher:
             # Our own palette: you are still on what you were doing.
             return self.identity
         group, instance = window.get_class_group_name(), window.get_class_instance_name()
+        if self.settings.ignores(group, instance):
+            # The menu, a volume or bluetooth applet: no evidence of anything,
+            # so focus stays on the window you came from.
+            return self.identity
         app = group or instance or "?"
         title = window.get_name() if self.settings.keeps_title(group, instance) else None
         return app, title, window.get_xid()
