@@ -3,14 +3,14 @@
 It opens in the middle of the screen like the palette, and takes focus so you
 answer it there and then: Y (yes), N (no: then say what you are doing now), or
 Esc to leave it unanswered. In a juggle it asks which intention the window is
-for instead: 1, 2, … (one per intention), N for neither, or Esc. Keys pressed
-in the first moment after it opens are ignored, so a word you were typing
-cannot answer it. Unanswered, it goes away by itself after a while.
+for instead: 1, 2, … (one per intention), N for neither, or Esc. It opens only
+in a pause in your typing, and its keys stay dimmed and do nothing until you
+have stopped typing for a moment (`quiet`), so a word you were typing cannot
+answer it. Unanswered, it goes away by itself after a while.
 """
 
 from __future__ import annotations
 
-import time
 from collections.abc import Callable
 from typing import Any
 
@@ -21,12 +21,14 @@ gi.require_version("Gdk", "3.0")
 gi.require_version("GdkX11", "3.0")
 from gi.repository import Gdk, GdkX11, GLib, Gtk  # noqa: E402
 
+from ..quiet import KeyGuard  # noqa: E402
+
 TIMEOUT = 20  # seconds before an unanswered question goes away
-SETTLE_KEYS = 0.5  # seconds during which keys are ignored, so typing cannot answer it
 CSS = b"""
 .tt-ask { padding: 14px 16px; }
 .tt-ask-hint { opacity: 0.6; font-size: smaller; }
 .tt-ask-question { font-size: larger; }
+.tt-ask-waiting { opacity: 0.35; }
 """
 
 
@@ -39,7 +41,8 @@ class Asker:
         self.timer: int | None = None
         self.answer: Callable[[str, str | None], None] | None = None
         self.keys: dict[int, Answer] = {}
-        self.shown_at = 0.0
+        self.guard = KeyGuard()
+        self.quiet_timer: int | None = None
 
         provider = Gtk.CssProvider()
         provider.load_from_data(CSS)
@@ -72,6 +75,11 @@ class Asker:
         for widget in (self.title, self.question, self.buttons, self.hint):
             box.pack_start(widget, False, False, 0)
         self.window.add(box)
+
+    @property
+    def showing(self) -> bool:
+        """Whether a question is waiting for its answer."""
+        return self.answer is not None
 
     def ask(self, app: str, intent: str, answer: Callable[[str], None]) -> None:
         """Ask about `app`; `answer` gets yes, no, or none (no answer in time, or Esc)."""
@@ -135,7 +143,8 @@ class Asker:
                 button, False, False, 0
             )
         self.window.show_all()
-        self.shown_at = time.monotonic()
+        self.guard.start()
+        self._wait_for_quiet()
         gdk_window = self.window.get_window()
         stamp = Gtk.get_current_event_time()
         if gdk_window is not None and isinstance(gdk_window, GdkX11.X11Window):
@@ -144,8 +153,9 @@ class Asker:
         self.timer = GLib.timeout_add_seconds(TIMEOUT, self._expired)
 
     def _key(self, _window: Any, event: Any) -> bool:
-        if time.monotonic() - self.shown_at < SETTLE_KEYS:
-            return True  # still the tail of what you were typing elsewhere
+        if not self.guard.press():
+            self._wait_for_quiet()
+            return True  # still what you were typing elsewhere
         key = Gdk.keyval_to_lower(event.keyval)
         if Gdk.KEY_KP_1 <= key <= Gdk.KEY_KP_9:
             key = Gdk.KEY_1 + key - Gdk.KEY_KP_1
@@ -154,6 +164,23 @@ class Asker:
         elif key == Gdk.KEY_Escape:
             self._answered("none")
         return True  # nothing typed here goes anywhere else
+
+    def _wait_for_quiet(self) -> None:
+        """Dim the answers until keys count, then show them as usual."""
+        for widget in (self.buttons, self.hint):
+            widget.get_style_context().add_class("tt-ask-waiting")
+        if self.quiet_timer is not None:
+            GLib.source_remove(self.quiet_timer)
+        self.quiet_timer = GLib.timeout_add(int(self.guard.left() * 1000) + 20, self._quiet)
+
+    def _quiet(self) -> bool:
+        self.quiet_timer = None
+        if not self.guard.ready():
+            self._wait_for_quiet()
+            return GLib.SOURCE_REMOVE
+        for widget in (self.buttons, self.hint):
+            widget.get_style_context().remove_class("tt-ask-waiting")
+        return GLib.SOURCE_REMOVE
 
     def _closed(self, *_: Any) -> bool:
         self._answered("none")
@@ -168,6 +195,9 @@ class Asker:
         if self.timer is not None:
             GLib.source_remove(self.timer)
             self.timer = None
+        if self.quiet_timer is not None:
+            GLib.source_remove(self.quiet_timer)
+            self.quiet_timer = None
         callback, self.answer = self.answer, None
         self.window.hide()
         if callback is not None:

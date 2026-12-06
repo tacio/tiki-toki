@@ -4,7 +4,7 @@ import random
 
 import pytest
 
-from tikitoki import ops
+from tikitoki import ops, report
 from tikitoki.daykeep import Profile
 from tikitoki.store import Mark, Store, StoreError
 from tikitoki.stream import Slice, Stream, StreamError, build, summarize
@@ -383,3 +383,13 @@ def test_a_planned_task_brings_its_own_box(stream: Stream, day_start: int) -> No
     assert stream.now("write report", day_start + 1000).planned == 3456
     assert stream.now("write report", day_start + 2000, planned=600).planned == 600
     assert stream.now("email", day_start + 3000).planned == stream.settings.timebox
+
+
+def test_tray_says_what_is_left_in_the_last_stretch(stream: Stream, day_start: int) -> None:
+    stream.ensure_genesis(day_start)
+    stream.now("write report", day_start + 1000, planned=1000)
+    warn = stream.settings.box_warn
+    assert warn is not None
+    assert report.tray_label(stream, day_start + 1100).endswith("/.0116")
+    assert report.tray_label(stream, day_start + 2000 - warn).endswith(" left")
+    assert report.tray_label(stream, day_start + 2100).endswith(" +.0012")

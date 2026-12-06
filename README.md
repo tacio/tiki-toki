@@ -39,10 +39,12 @@ mark to the next; the last one is still running.
   about them; label one yourself if you ever want to.
 - **Timeboxes**: an intention comes with how long you mean to give it,
   pomodoro style (`timebox`, `.02` unless you type `write report ~.04`, or
-  the plan says so). When it is up, a notification and the palette ask
-  what now. Nothing moves on by itself; Esc carries on past the box, and
+  the plan says so). `.002` before it is up (`box_warn`) a notification and a
+  soft sound say so, and the panel icon shows what is left. When it is up, a
+  sound and a notification tell you, and the palette asks what now.
+  Nothing moves on by itself; Esc carries on past the box, and
   More → Day → Timebox (`tt box +.01`) gives it more time. An interruption
-  pauses the box.
+  pauses the box. `sound = no` keeps it quiet.
 - **Juggles** are for multi-tasking: while one thing compiles or generates,
   you work on another. A slice can intend several things at once,
   `write report & review PR`. In Now, `+ review PR` adds one to what you are
@@ -67,6 +69,11 @@ mark to the next; the last one is still running.
   *No* opens the palette: go back, or say what you are doing now. Unanswered
   questions go away by themselves and are counted. *Pause asking* (More → Q,
   or the tray menu) stops all of this for the session.
+- **Nothing catches your typing**: whatever opens by itself (the palette when
+  time is up or a slice has no intention, the focus question) waits for a
+  pause in your typing before it takes focus. Its keys then stay dimmed and do
+  nothing until you have stopped typing for a moment; a key pressed before
+  that starts the wait over. The palette you open yourself takes keys at once.
 - **Window evidence** (application and title of the focused window; browsers
   by name only, since their title is the open tab's) is kept apart from what you declare. It shows what a slice looked like and where
   you switched, and never labels anything by itself.
@@ -109,7 +116,8 @@ lock makes it an away slice, and coming back works like after any lock.
 
 The panel icon shows the current slice and how long it has run, like
 `write report .0417`, `interrupted .0021` or `away .0123`; with a timebox,
-`write report .0123/.0200`, and once it is over `write report +.0012`. In a
+`write report .0123/.0200`, in its last `.002` `write report .0015 left`, and
+once it is over `write report +.0012`. In a
 juggle it shows the intention of the window you are in and how many others,
 `review PR (+1) .0123/.0200`, and the plan panel marks that one's plan. Its
 menu opens the palette and pauses asking.

@@ -57,11 +57,15 @@ class XIdle:
         return self.display is not None
 
     def seconds(self) -> int | None:
+        idle = self.milliseconds()
+        return None if idle is None else idle // 1000
+
+    def milliseconds(self) -> int | None:
         if self.display is None:
             return None
         if not self.xss.XScreenSaverQueryInfo(self.display, self.root, ctypes.byref(self.info)):
             return None
-        return int(self.info.idle) // 1000
+        return int(self.info.idle)
 
 
 DPMS_MODE_OFF = 3

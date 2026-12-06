@@ -36,6 +36,7 @@ CSS = b"""
 .tt-panel-title { font-weight: bold; }
 .tt-panel-now { opacity: 0.85; }
 .tt-panel-over { color: #c01c28; }
+.tt-panel-soon { color: #c64600; font-weight: bold; }
 .tt-panel-hint { opacity: 0.55; font-size: smaller; }
 .tt-panel-on { font-weight: bold; }
 .tt-panel-done { opacity: 0.5; }
@@ -221,6 +222,8 @@ class Panel:
         (context.add_class if left is not None and left < 0 else context.remove_class)(
             "tt-panel-over"
         )
+        soon = left is not None and report.nearly_up(self.stream, left)
+        (context.add_class if soon else context.remove_class)("tt-panel-soon")
         self.now_label.set_text(line)
         self.folded_label.set_text(short)
         shown = self.plans.shown(now)

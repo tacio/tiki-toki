@@ -29,6 +29,10 @@ DEFAULTS: dict[str, str] = {
     "untitled_apps": BROWSERS,
     # How long an intention is meant to take unless you say (`text ~.04`); none = no box.
     "timebox": ".02",
+    # Warn this long before a timebox is up (a notification, the tray says what is left).
+    "box_warn": ".002",
+    # Play a sound with that warning and when the box is up.
+    "sound": "yes",
     # Open the palette by itself when a slice at the machine has no intention this long.
     "ask_blank": "yes",
     "ask_blank_after": ".002",
@@ -64,6 +68,10 @@ untitled_apps = {BROWSERS}
 # How long an intention is meant to take unless you say so (`write report ~.04`).
 # When it is up you are asked what now; nothing moves on by itself. none = no box.
 timebox = .02
+# A notification this long before the box is up, and the tray shows what is
+# left; none = no warning. sound plays one with it and when the box is up.
+box_warn = .002
+sound = yes
 
 # Open the palette by itself when a slice at the machine has had no intention this
 # long (keep it below grace, so you can still declare one).
@@ -140,6 +148,8 @@ class Settings:
     window_titles: bool
     untitled_apps: frozenset[str]
     timebox: int | None
+    box_warn: int | None
+    sound: bool
     ask_blank: bool
     ask_blank_after: int
     focus_checks: bool
@@ -161,6 +171,8 @@ class Settings:
                 window_titles=_flag(raw["window_titles"]),
                 untitled_apps=_names(raw["untitled_apps"]),
                 timebox=_optional_duration(profile, raw["timebox"]),
+                box_warn=_optional_duration(profile, raw["box_warn"]),
+                sound=_flag(raw["sound"]),
                 ask_blank=_flag(raw["ask_blank"]),
                 ask_blank_after=profile.parse_duration(raw["ask_blank_after"]),
                 focus_checks=_flag(raw["focus_checks"]),

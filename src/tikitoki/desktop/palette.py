@@ -1,6 +1,10 @@
 """The palette: Ctrl+Alt+Space opens it on Home, showing where you are and the
 actions with their keys. It draws what `menu.Menu` says and hands it the keys;
 what each key does lives there, free of GTK.
+
+When it opens by itself (with a reason), its keys stay dimmed and do nothing
+until you have stopped typing for a moment (`quiet`): a key you were typing
+elsewhere cannot start an interruption or lock the screen.
 """
 
 from __future__ import annotations
@@ -21,6 +25,7 @@ from gi.repository import Gdk, GdkX11, Gio, GLib, Gtk, Pango  # noqa: E402
 from .. import clock  # noqa: E402
 from ..config import Paths  # noqa: E402
 from ..menu import Desk, Host, Menu, Reply  # noqa: E402
+from ..quiet import KeyGuard  # noqa: E402
 from ..stream import Stream  # noqa: E402
 from .xidle import screens_off  # noqa: E402
 
@@ -40,6 +45,7 @@ CSS = b"""
 .tt-row-current { font-weight: bold; }
 .tt-row-off { opacity: 0.45; }
 .tt-row-mono { font-family: monospace; }
+.tt-waiting { opacity: 0.35; }
 """
 NAMES = {
     "Return": "return", "KP_Enter": "return", "ISO_Left_Tab": "tab", "KP_Delete": "delete",
@@ -95,6 +101,8 @@ class Palette:
         self.on_close = on_close
         self.menu = Menu(stream, paths, clock.now, DESK, host)
         self.syncing = False
+        self.guard = KeyGuard()
+        self.quiet_timer: int | None = None
 
         provider = Gtk.CssProvider()
         provider.load_from_data(CSS)
@@ -113,7 +121,7 @@ class Palette:
         self.window.set_type_hint(Gdk.WindowTypeHint.DIALOG)
         self.window.set_default_size(WIDTH, -1)
         self.window.connect("key-press-event", self._key)
-        self.window.connect("destroy", lambda _w: self.on_close())
+        self.window.connect("destroy", self._destroyed)
 
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
         box.set_size_request(WIDTH, -1)
@@ -166,8 +174,11 @@ class Palette:
     def show(self, reason: tuple[str, str] | None = None) -> None:
         """Show Home; `reason` is a (title, hint) saying why it opened by itself."""
         self.menu = Menu(self.stream, self.paths, clock.now, DESK, self.host, reason)
+        self.guard.start(guarded=reason is not None)
         self.window.show_all()
         self.draw()
+        if reason is not None:
+            self._wait_for_quiet()
         gdk_window = self.window.get_window()
         stamp = Gtk.get_current_event_time()
         if gdk_window is not None and isinstance(gdk_window, GdkX11.X11Window):
@@ -185,7 +196,11 @@ class Palette:
         self._set(self.feedback, view.feedback)
         context = self.feedback.get_style_context()
         (context.add_class if view.error else context.remove_class)("tt-error")
-        self._set(self.footer, view.footer)
+        waiting = not self.guard.ready()
+        self._set(self.footer, "keys wait until you stop typing…" if waiting else view.footer)
+        for widget in (self.hint, self.scroller, self.entry):
+            context = widget.get_style_context()
+            (context.add_class if waiting else context.remove_class)("tt-waiting")
 
         if view.entry is None:
             self.entry.hide()
@@ -279,6 +294,9 @@ class Palette:
     # -- input ---------------------------------------------------------------------------
 
     def _key(self, _window: Any, event: Any) -> bool:
+        if not self.guard.press():
+            self._wait_for_quiet()
+            return True  # still what you were typing elsewhere
         name = key_name(event)
         if name is None:
             return False
@@ -287,6 +305,26 @@ class Palette:
             return False
         self._after(reply)
         return True
+
+    def _wait_for_quiet(self) -> None:
+        """Redraw once keys count, which shows them as usual again."""
+        if self.quiet_timer is not None:
+            GLib.source_remove(self.quiet_timer)
+        self.quiet_timer = GLib.timeout_add(int(self.guard.left() * 1000) + 20, self._quiet)
+
+    def _quiet(self) -> bool:
+        self.quiet_timer = None
+        if self.guard.ready():
+            self.draw()
+        else:
+            self._wait_for_quiet()
+        return GLib.SOURCE_REMOVE
+
+    def _destroyed(self, _window: Any) -> None:
+        if self.quiet_timer is not None:
+            GLib.source_remove(self.quiet_timer)
+            self.quiet_timer = None
+        self.on_close()
 
     def _typed(self, _entry: Any) -> None:
         if self.syncing:

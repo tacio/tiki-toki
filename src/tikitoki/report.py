@@ -53,8 +53,9 @@ def fmt_box(stream: Stream, planned: int, left: int, hm: bool = False) -> str:
 
 
 def tray_label(stream: Stream, now: int, focus: str | None = None) -> str:
-    """`write report .0123/.0200`; in a juggle, the focused window's intention
-    (`focus`) and how many others: `review PR (+1) .0123/.0200`."""
+    """`write report .0123/.0200`, `write report .0015 left` once the box is nearly
+    up (`box_warn`), `write report +.0012` once it is over; in a juggle, the focused
+    window's intention (`focus`) and how many others: `review PR (+1) .0123/.0200`."""
     part = stream.current()
     length = stream.profile.duration(part.length(now))
     if part.presence == "away":
@@ -68,8 +69,16 @@ def tray_label(stream: Stream, now: int, focus: str | None = None) -> str:
     if left is not None:
         if left < 0:
             return f"{name} +{stream.profile.duration(-left)}"
+        if nearly_up(stream, left):
+            return f"{name} {stream.profile.duration(left)} left"
         return f"{name} {length}/{stream.profile.duration(part.planned or 0)}"
     return f"{name} {length}"
+
+
+def nearly_up(stream: Stream, left: int) -> bool:
+    """Whether a box with `left` seconds to go is in its last stretch (`box_warn`)."""
+    warn = stream.settings.box_warn
+    return warn is not None and 0 <= left <= warn
 
 
 def shares(stream: Stream, piece: Piece) -> list[tuple[str | None, int]]:

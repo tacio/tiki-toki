@@ -4,8 +4,13 @@ One GLib main loop, one thread. It cuts the stream when you leave and come
 back, keeps window evidence, shows the panel icon, answers the control socket
 (`tt prompt` from the hotkey opens the palette). It asks only about what comes
 next: when a slice at the machine has no intention, and when a timebox is up,
-by opening the palette with the reason. It never asks about time away, and
-never cuts for you; what you do next is for you to say.
+by opening the palette with the reason; shortly before a timebox is up it
+says so with a notification. It never asks about time away, and never cuts
+for you; what you do next is for you to say.
+
+Whatever opens by itself waits for a pause in your typing, and then ignores
+keys until you have stopped for a moment (`quiet`), so a word you were typing
+elsewhere cannot answer it.
 """
 
 from __future__ import annotations
@@ -15,6 +20,8 @@ import logging
 import os
 import signal
 import socket
+import time
+from collections.abc import Callable
 from typing import IO, Any
 
 import gi
@@ -24,14 +31,14 @@ gi.require_version("Gdk", "3.0")
 gi.require_version("Wnck", "3.0")
 from gi.repository import Gdk, GLib, Gtk  # noqa: E402
 
-from .. import clock, control, report  # noqa: E402
+from .. import clock, control, quiet, report  # noqa: E402
 from ..config import Paths, Settings  # noqa: E402
 from ..daykeep import Profile  # noqa: E402
 from ..focus import Checker, Question  # noqa: E402
 from ..presence import Presence, Returned  # noqa: E402
 from ..store import Store  # noqa: E402
 from ..stream import Stream, StreamError  # noqa: E402
-from . import placement  # noqa: E402
+from . import placement, sound  # noqa: E402
 from .ask import Asker  # noqa: E402
 from .logind import Logind  # noqa: E402
 from .notify import Notifier  # noqa: E402
@@ -45,6 +52,7 @@ LOGGER = logging.getLogger("tikitoki")
 TICK = 2
 HEARTBEAT = 30
 REFRESH = 5
+WAITING_POLL_MS = 250  # how often what waits to open checks for a pause in your typing
 
 
 class Daemon:
@@ -58,6 +66,10 @@ class Daemon:
         self.asking_on = True
         self.asked_blank: set[str] = set()  # marks already asked what they are for
         self.timed_up: set[tuple[str, int]] = set()  # (mark, box) already told it is up
+        self.warned: set[tuple[str, int]] = set()  # (mark, box) already told it is nearly up
+        # What waits for a pause in your typing to open: kind -> (since, open it).
+        self.waiting: dict[str, tuple[float, Callable[[], None]]] = {}
+        self.waiting_timer: int | None = None
         self.palette: Palette | None = None
         self.panel: Panel | None = None
         self.server: socket.socket | None = None
@@ -157,7 +169,8 @@ class Daemon:
         return True
 
     def _ask(self, now: int) -> None:
-        """Open the palette when a slice has no intention, or its timebox is up."""
+        """Open the palette when a slice has no intention, or its timebox is up; say
+        so shortly before it is up."""
         if not self.asking_on or self.presence.away or not self.stream.started():
             return
         part = self.stream.current()
@@ -169,32 +182,95 @@ class Daemon:
             and self.stream.needs_intention(now)
         ):
             self.asked_blank.add(part.mark.id)
-            still = self.profile.duration(self.settings.grace - part.length(now))
-            self.show_palette(
-                reason=("What are you doing?",
-                        f"This slice has no intention yet; you can still declare one for "
-                        f"{still}. N: declare it  ·  Esc: leave it blank"),
-            )
+            self._when_quiet("blank", self._ask_blank)
             return
         left = part.left(now)
-        if left is None or left > 0 or part.planned is None:
+        if left is None or part.planned is None:
             return
         key = (part.mark.id, part.planned)
+        name = part.name or "this slice"
+        warn = self.settings.box_warn
+        if left > 0:
+            if warn and part.planned > warn and left <= warn and key not in self.warned:
+                self.warned.add(key)
+                self._sound(sound.SOON)
+                self.notifier.tell(
+                    f"Nearly up: {name}",
+                    f"{self.profile.duration(left)} left of "
+                    f"{self.profile.duration(part.planned)}.",
+                    [("default", "Open the palette", lambda: self.show_palette())],
+                )
+            return
         if key in self.timed_up:
             return
         self.timed_up.add(key)
-        name = part.name or "this slice"
         took = self.profile.duration(part.length(now))
+        self._sound(sound.UP)
         self.notifier.tell(
             f"Time's up: {name}",
             f"{took} of {self.profile.duration(part.planned)}. What now?",
             [("default", "What now…", lambda: self.show_palette())],
         )
+        self._when_quiet("up", lambda: self._ask_up(key))
+
+    def _ask_blank(self) -> None:
+        now = clock.now()
+        part = self.stream.current()
+        if part.mark.id not in self.asked_blank or not self.stream.needs_intention(now):
+            return  # declared meanwhile, or no longer young enough
+        still = self.profile.duration(self.settings.grace - part.length(now))
+        self.show_palette(
+            reason=("What are you doing?",
+                    f"This slice has no intention yet; you can still declare one for "
+                    f"{still}. N: declare it  ·  Esc: leave it blank"),
+        )
+
+    def _ask_up(self, key: tuple[str, int]) -> None:
+        now = clock.now()
+        part = self.stream.current()
+        left = part.left(now)
+        if (part.mark.id, part.planned) != key or left is None or left > 0:
+            return  # moved on, or given more time, while it waited
+        name = part.name or "this slice"
+        took = self.profile.duration(part.length(now))
         self.show_palette(
             reason=(f"Time's up: {name} ({took})",
                     "N: what you do now  ·  M D B: more time for this  ·  "
                     "Esc: carry on past the box"),
         )
+
+    def _sound(self, event: str) -> None:
+        if self.settings.sound:
+            sound.play(event)
+
+    # -- opening by itself, between your keystrokes -----------------------------------------
+
+    def _when_quiet(self, kind: str, show: Callable[[], None]) -> None:
+        """Run `show` once you pause typing and nothing else of ours is open; a newer
+        one of the same kind replaces one still waiting. `show` checks it still
+        applies, since things may have moved on meanwhile."""
+        self.waiting[kind] = (time.monotonic(), show)
+        if self.waiting_timer is None:
+            self.waiting_timer = GLib.timeout_add(WAITING_POLL_MS, self._open_waiting)
+
+    def _open_waiting(self) -> bool:
+        try:
+            if self.presence.away or not self.asking_on:
+                self.waiting.clear()  # what comes back gets asked afresh
+            if not self.waiting:
+                self.waiting_timer = None
+                return GLib.SOURCE_REMOVE
+            if self.palette is not None or self.asker.showing:
+                return GLib.SOURCE_CONTINUE  # one thing at a time
+            idle = self.idle.milliseconds()
+            for kind, (since, show) in list(self.waiting.items()):
+                if quiet.paused(idle, time.monotonic() - since):
+                    del self.waiting[kind]
+                    show()
+                    break
+        except Exception:
+            LOGGER.exception("opening what waited failed")
+        return GLib.SOURCE_CONTINUE
 
     def _heartbeat(self) -> bool:
         self.store.set_meta("last_alive", str(clock.now()))
@@ -224,7 +300,15 @@ class Daemon:
             self.refresh()  # the panel and tray show the intention of this window
         if not self.asking_on or not (juggling or new_app):
             return
-        question = self.checker.question(part, app, window)
+        if self.checker.question(part, app, window) is not None:
+            self._when_quiet("check", lambda: self._check(app, window))
+
+    def _check(self, app: str, window: int | None) -> None:
+        """Ask the focus question, if it is still the window you are on and still
+        a question."""
+        if self.windows.focused() != (app, window) or not self.stream.started():
+            return
+        question = self.checker.question(self.stream.current(), app, window)
         if question is None:
             return
         if question.choices:
