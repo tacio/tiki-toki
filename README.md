@@ -28,6 +28,13 @@ mark to the next; the last one is still running.
   You can only declare one while the slice is younger than the grace period
   (`.005`); you cannot intend the past.
 - **Label** is what the slice actually was. Add or change it any time.
+- **Tags** go along with an intention, a label or a plan: any `#word` in it,
+  `write report #work #client ~.04`. They are kept after the name, each once,
+  and in a juggle each intention has its own (`write report #work & review PR
+  #oss`). What you are doing is the name without them: `- review PR` drops
+  `review PR #oss`, and intending `review PR` is being on the plan
+  `review PR #oss`. The panel icon and the plan panel leave them out; `tt`,
+  `tt day`, `tt plan` and the palette show them. `#123` and `C#` are no tags.
 - **Interruptions** (a call, someone at the door, the cat) are slices of
   their own, cut with one key and ended with the same key, which resumes what
   you were doing: the slice after it gets the intention and label of the one
@@ -152,6 +159,7 @@ $ tt label -1 lunch          # label the slice before this one
 $ tt now write report ~.04    # the same, with a timebox
 $ tt now + review PR         # juggle one more (tt now - review PR drops it)
 $ tt now 'build & docs'      # several at once (quote the &)
+$ tt now 'write report #work' # tagged (quote the #, or the shell drops it)
 $ tt box +.01                # more time for this one (box LEN, box none)
 $ tt plan add review PR ~.01 # plan it; tt plan lists, done N, rm N, mv N TO
 $ tt interrupt               # interrupted; again when it is over, to resume

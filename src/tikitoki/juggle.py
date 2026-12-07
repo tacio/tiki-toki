@@ -22,15 +22,16 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 
+from . import tags
 from .config import Settings
 from .store import Store
 
-SEPARATOR = " & "
+SEPARATOR = tags.SEPARATOR
 EVER = 2**62  # a `before` that takes every answer given so far
 
 
 def parts(intent: str | None) -> tuple[str, ...]:
-    """The intentions in `intent`, in order, each once (ignoring case)."""
+    """The intentions in `intent`, in order, each once (ignoring case and tags)."""
     if not intent:
         return ()
     found: list[str] = []
@@ -38,8 +39,8 @@ def parts(intent: str | None) -> tuple[str, ...]:
     # Only a spaced ` & ` separates: `Q&A prep` is one intention.
     for piece in f" {' '.join(intent.split())} ".split(SEPARATOR):
         name = piece.strip()
-        if name and name.casefold() not in seen:
-            seen.add(name.casefold())
+        if name and tags.key(name) not in seen:
+            seen.add(tags.key(name))
             found.append(name)
     return tuple(found)
 
@@ -54,11 +55,11 @@ def normal(intent: str | None) -> str | None:
 
 
 def find(names: Iterable[str], name: str | None) -> str | None:
-    """The one of `names` that is `name`, ignoring case."""
+    """The one of `names` that is `name`, ignoring case and tags."""
     if not name:
         return None
-    wanted = name.casefold()
-    return next((candidate for candidate in names if candidate.casefold() == wanted), None)
+    wanted = tags.key(name)
+    return next((candidate for candidate in names if tags.key(candidate) == wanted), None)
 
 
 def change(text: str) -> tuple[str, str] | None:

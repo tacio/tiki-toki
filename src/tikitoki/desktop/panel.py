@@ -246,15 +246,17 @@ class Panel:
             check = Gtk.CheckButton()
             check.set_active(plan.done_at is not None)
             check.connect("toggled", lambda button, p=plan: self._done(p, button.get_active()))
-            text = Gtk.Label(label=self.plans.describe(plan), xalign=0)
+            # Tags take room the strip has not got.
+            words = self.plans.describe(plan, with_tags=False)
+            text = Gtk.Label(label=words, xalign=0)
             text.set_line_wrap(True)
             text.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR)
             if plan.done_at is not None:
-                text.set_markup(f"<s>{GLib.markup_escape_text(self.plans.describe(plan))}</s>")
+                text.set_markup(f"<s>{GLib.markup_escape_text(words)}</s>")
                 text.get_style_context().add_class("tt-panel-done")
             if on is not None and plan.id == on.id:
                 text.get_style_context().add_class("tt-panel-on")
-                text.set_text(f"▸ {self.plans.describe(plan)}")
+                text.set_text(f"▸ {words}")
             row.pack_start(check, False, False, 0)
             row.pack_start(text, True, True, 0)
             self.list.add(row)

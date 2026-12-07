@@ -2,6 +2,7 @@
 
 - A trailing `~LEN` sets an intention's timebox: `write report ~.04`, or `~none`
   for no box; `~+LEN` adds to the current slice's box (`tt box +LEN`).
+- `#word` anywhere tags it (see `tags`): `write report #work ~.04`.
 - `@REF text` names a moment and what came after it (splitting a slice).
 """
 
@@ -11,6 +12,7 @@ from dataclasses import dataclass
 
 from .daykeep import DaykeepError, Profile
 from .stream import Slice, Stream, StreamError
+from .tags import is_tag
 
 
 def split_ref(text: str) -> tuple[str | None, str]:
@@ -32,12 +34,13 @@ class Box:
 
 
 def split_box(text: str, profile: Profile) -> tuple[str, Box | None]:
-    """Take a trailing `~LEN` off the text."""
+    """Take a trailing `~LEN` off the text (tags may follow it: `~.04 #work`)."""
     words = text.split()
-    if not words or not words[-1].startswith("~"):
+    last = next((i for i in range(len(words) - 1, -1, -1) if not is_tag(words[i])), None)
+    if last is None or not words[last].startswith("~"):
         return text.strip(), None
-    value = words[-1][1:]
-    rest = " ".join(words[:-1])
+    value = words[last][1:]
+    rest = " ".join(words[:last] + words[last + 1:])
     if value.lower() == "none":
         return rest, Box(None)
     add = value.startswith("+")

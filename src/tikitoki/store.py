@@ -18,7 +18,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from . import clock
+from . import clock, tags
 
 SCHEMA_VERSION = 4
 
@@ -704,13 +704,15 @@ class Store:
         return [_row_check(row) for row in rows]
 
     def confirmations(self, intent: str, app: str, before: int = 2**62) -> int:
-        """How often (before `before`) you said `app` was part of this intention."""
-        row = self.connection.execute(
-            "SELECT COUNT(*) FROM checks WHERE answer = 'yes' AND app = ? "
-            "AND lower(intent) = lower(?) AND at < ?",
-            (app, intent, before),
-        ).fetchone()
-        return int(row[0])
+        """How often (before `before`) you said `app` was part of this intention
+        (ignoring case and tags)."""
+        rows = self.connection.execute(
+            "SELECT intent FROM checks WHERE answer = 'yes' AND app = ? "
+            "AND intent IS NOT NULL AND at < ?",
+            (app, before),
+        ).fetchall()
+        wanted = tags.key(intent)
+        return sum(1 for row in rows if tags.key(row[0]) == wanted)
 
     def bindings(self, window: int, app: str, before: int) -> list[str]:
         """The intentions you said this window was for (before `before`), newest first."""

@@ -10,7 +10,7 @@ Done entries stay in view (struck) until your day turns over.
 
 from __future__ import annotations
 
-from . import juggle
+from . import juggle, tags
 from .daykeep import Profile
 from .entry import split_box
 from .store import Plan, Store
@@ -62,13 +62,14 @@ class PlanList:
     @staticmethod
     def matching(plans: list[Plan], intent: str | None) -> Plan | None:
         """The open plan you are on: the one whose text is your intention (in a
-        juggle, the first open plan that is one of its intentions)."""
-        wanted = {name.casefold() for name in (intent, *juggle.parts(intent)) if name}
+        juggle, the first open plan that is one of its intentions). Tags do not count."""
+        wanted = {tags.key(name) for name in (intent, *juggle.parts(intent)) if name}
         for plan in plans:
-            if plan.done_at is None and plan.text.casefold() in wanted:
+            if plan.done_at is None and tags.key(plan.text) in wanted:
                 return plan
         return None
 
-    def describe(self, plan: Plan) -> str:
+    def describe(self, plan: Plan, with_tags: bool = True) -> str:
         box = f" ~{self.profile.duration(plan.planned)}" if plan.planned else ""
-        return f"{plan.text}{box}"
+        text = plan.text if with_tags else tags.bare(plan.text) or "·"
+        return f"{text}{box}"

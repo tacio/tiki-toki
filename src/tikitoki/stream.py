@@ -28,7 +28,7 @@ from collections import defaultdict
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
-from . import juggle
+from . import juggle, tags
 from .config import Settings
 from .daykeep import Profile
 from .store import Mark, Store
@@ -126,8 +126,7 @@ class Summary:
 def clean(text: str | None) -> str | None:
     if text is None:
         return None
-    collapsed = " ".join(text.split())
-    return collapsed or None
+    return tags.normal(" ".join(text.split()))
 
 
 def build(marks: list[Mark]) -> list[Slice]:
@@ -249,9 +248,9 @@ class Stream:
             return None
         if not isinstance(planned, _Default):
             return planned
-        wanted = intent.casefold()
+        wanted = tags.key(intent)
         for plan in self.store.plans():
-            if plan.planned is not None and plan.text.casefold() == wanted:
+            if plan.planned is not None and tags.key(plan.text) == wanted:
                 return plan.planned
         return self.settings.timebox
 

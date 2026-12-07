@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from . import evidence, juggle
+from . import evidence, juggle, tags
 from .store import Check, Store
 from .stream import Piece, Slice, Stream, summarize
 
@@ -20,11 +20,12 @@ def what(part: Slice) -> str:
 
 
 def short_name(part: Slice, focus: str | None = None) -> str:
-    """The slice's name; in a juggle with a focused intention, `that one (+N)`."""
+    """The slice's name without tags, for narrow places; in a juggle with a focused
+    intention, `that one (+N)`."""
     count = len(part.intents)
     if focus and count > 1 and not part.label:
-        return f"{focus} (+{count - 1})"
-    return part.name or "·"
+        return f"{tags.bare(focus) or '·'} (+{count - 1})"
+    return tags.bare(part.name) or "·"
 
 
 def status(stream: Stream, now: int, hm: bool = False) -> str:
