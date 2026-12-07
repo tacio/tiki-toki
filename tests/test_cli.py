@@ -41,7 +41,7 @@ def test_a_day_from_the_terminal(tt: Run) -> None:
     assert code == 1 and "has not started" in err
 
     assert tt("now", at=0.3)[1].startswith("since 14370.3000  .0000")
-    code, out, _ = tt("now", "write", "report", at=0.4)
+    code, out, _ = tt("now", "write", "report", "~.02", at=0.4)
     assert code == 0 and "write report  [intended, box .0200, .0200 left]" in out
     code, out, _ = tt("cut", ".45", "browsing", at=0.52)
     assert code == 0 and "cut at 14370.4500 (label)" in out
@@ -112,7 +112,7 @@ def test_broken_daykeep_config_is_a_usage_error(
 
 def test_config_prints_defaults(tt: Run) -> None:
     code, out, _ = tt("config")
-    assert code == 0 and "grace = .005" in out and "timebox = .02" in out
+    assert code == 0 and "grace = .005" in out and "timebox = none" in out
     assert "untitled_apps = Brave-browser" in out
 
 

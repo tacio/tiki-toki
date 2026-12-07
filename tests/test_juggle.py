@@ -5,12 +5,19 @@ from dataclasses import replace
 import pytest
 
 from tikitoki import juggle, ops, report, suggest
+from tikitoki.config import Settings
 from tikitoki.focus import Checker
 from tikitoki.plan import PlanList
 from tikitoki.store import Store
 from tikitoki.stream import Stream, StreamError
 
-BOX = 1728  # the default timebox, .02 of an 86400-second day
+BOX = 1728  # a configured timebox, .02 of an 86400-second day
+
+
+@pytest.fixture
+def settings(settings: Settings) -> Settings:
+    """Juggles carry a box on: these run with `timebox = .02` configured."""
+    return replace(settings, timebox=BOX)
 
 
 def test_parts_and_changes() -> None:

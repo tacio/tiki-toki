@@ -38,7 +38,7 @@ DEFAULTS: dict[str, str] = {
     # Applications that are not evidence of anything: focusing one is not a switch.
     "ignored_apps": SYSTEM_APPS,
     # How long an intention is meant to take unless you say (`text ~.04`); none = no box.
-    "timebox": ".02",
+    "timebox": "none",
     # Warn this long before a timebox is up (a notification, the tray says what is left).
     "box_warn": ".002",
     # Play a sound with that warning and when the box is up.
@@ -82,9 +82,10 @@ untitled_apps = {BROWSERS}
 # The palette's More → X adds the window you were on, `tt ignore APP` any application.
 ignored_apps = {SYSTEM_APPS}
 
-# How long an intention is meant to take unless you say so (`write report ~.04`).
-# When it is up you are asked what now; nothing moves on by itself. none = no box.
-timebox = .02
+# How long an intention is meant to take unless you say so (`write report ~.04`)
+# or its plan does; none = no box unless you give one.
+# When it is up you are asked what now; nothing moves on by itself.
+timebox = none
 # A notification this long before the box is up, and the tray shows what is
 # left; none = no warning. sound plays one with it and when the box is up.
 box_warn = .002

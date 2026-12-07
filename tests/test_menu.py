@@ -210,7 +210,7 @@ def test_day_screen_labels_splits_and_joins(stream: Stream, tmp_path: Path, day_
 def test_timebox_from_the_day_screen(stream: Stream, tmp_path: Path, day_start: int,
                                      opened: list[Path]) -> None:
     stream.ensure_genesis(day_start)
-    stream.now("write report", day_start + 1000)
+    stream.now("write report", day_start + 1000, planned=1728)
     m = make(stream, tmp_path, day_start + 2000, opened)
     keys(m, "m", "d", "b")
     m.typed("+.01")

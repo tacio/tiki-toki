@@ -12,7 +12,7 @@ doing: the slice after it says what the slice before it said. It needs no
 label: how often and how long is the point. You can still label one later.
 
 An intention may carry a timebox, how long you meant to give it (pomodoro
-style; `settings.timebox` unless you say otherwise). When it is up you are
+style; `~LEN`, else its plan's, else `settings.timebox`, none by default). When it is up you are
 asked what now; the stream never moves on by itself. An interruption pauses
 the box: the slice that resumes gets what was left of it.
 

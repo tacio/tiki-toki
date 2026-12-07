@@ -37,9 +37,10 @@ mark to the next; the last one is still running.
 - **Away** slices start at your last input when you go idle, lock the screen,
   suspend or shut down. Nothing is inferred about them and nothing asks you
   about them; label one yourself if you ever want to.
-- **Timeboxes**: an intention comes with how long you mean to give it,
-  pomodoro style (`timebox`, `.02` unless you type `write report ~.04`, or
-  the plan says so). `.002` before it is up (`box_warn`) a notification and a
+- **Timeboxes**: an intention can come with how long you mean to give it,
+  pomodoro style: type `write report ~.04`, or let the plan say so. Without
+  either it has no box, unless you set a default (`timebox`, none out of the
+  box). `.002` before it is up (`box_warn`) a notification and a
   soft sound say so, and the panel icon shows what is left. When it is up, a
   sound and a notification tell you, and the palette asks what now.
   Nothing moves on by itself; Esc carries on past the box, and
@@ -49,7 +50,7 @@ mark to the next; the last one is still running.
   you work on another. A slice can intend several things at once,
   `write report & review PR`. In Now, `+ review PR` adds one to what you are
   doing and `- review PR` drops one, any number of them; each is one cut, and
-  the timebox carries on (a fresh one if it was over). Switching between
+  the timebox carries on (the default one, if any, if it was over). Switching between
   their windows then cuts nothing: the first time you settle on a window, a
   small box asks which intention it is for (1, 2, …, or N for neither), and
   that answer holds for as long as you juggle it. An application you confirmed

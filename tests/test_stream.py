@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import random
+from dataclasses import replace
 
 import pytest
 
 from tikitoki import ops, report
+from tikitoki.config import Settings
 from tikitoki.daykeep import Profile
 from tikitoki.store import Mark, Store, StoreError
 from tikitoki.stream import Slice, Stream, StreamError, build, summarize
@@ -298,17 +300,23 @@ def test_back_from_an_interruption_says_what_the_slice_before_said(
 # -- timeboxes -------------------------------------------------------------------------
 
 
-def test_an_intention_gets_the_default_box_unless_you_say(
-    stream: Stream, profile: Profile, day_start: int
-) -> None:
+def test_an_intention_has_no_box_unless_you_say(stream: Stream, day_start: int) -> None:
     stream.ensure_genesis(day_start)
-    assert stream.settings.timebox == profile.parse_duration(".02") == 1728
+    assert stream.settings.timebox is None
     part = stream.now("write report", day_start + 1000)
-    assert part.planned == stream.settings.timebox
-    assert part.left(day_start + 1100) == stream.settings.timebox - 100
+    assert part.planned is None and part.left(day_start + 1100) is None
     assert stream.now("email", day_start + 2000, planned=600).planned == 600
-    assert stream.now("reading", day_start + 3000, planned=None).planned is None
     assert stream.now(None, day_start + 4000).planned is None  # no intention, no box
+
+
+def test_a_configured_box_is_the_default(
+    store: Store, profile: Profile, settings: Settings, day_start: int
+) -> None:
+    stream = Stream(store, profile, replace(settings, timebox=profile.parse_duration(".02")))
+    stream.ensure_genesis(day_start)
+    part = stream.now("write report", day_start + 1000)
+    assert part.planned == 1728 and part.left(day_start + 1100) == 1728 - 100
+    assert stream.now("reading", day_start + 3000, planned=None).planned is None
 
 
 def test_set_box_and_undo(stream: Stream, day_start: int) -> None:
