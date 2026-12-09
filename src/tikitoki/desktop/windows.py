@@ -72,7 +72,10 @@ class WindowWatcher:
     def _identify(self) -> tuple[str, str | None, int | None] | None:
         window = self.window
         if window is None:
-            return None
+            # Nothing has focus, as for a moment between our question closing and
+            # the palette opening: no evidence of anything, so focus stays on the
+            # window you came from (else coming back to it would ask about it again).
+            return self.identity
         if window.get_pid() == os.getpid():
             # Our own palette: you are still on what you were doing.
             return self.identity
@@ -86,7 +89,7 @@ class WindowWatcher:
         return app, title, window.get_xid()
 
     def focused(self) -> tuple[str, int | None] | None:
-        """The application and window id in focus, None while away or on nothing."""
+        """The application and window id in focus, None while away or before any."""
         if self.paused or self.identity is None:
             return None
         return self.identity[0], self.identity[2]
