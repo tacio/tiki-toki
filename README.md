@@ -40,7 +40,11 @@ mark to the next; the last one is still running.
   you were doing: the slice after it gets the intention and label of the one
   before. They need no label, so `tt day` can count how often and how
   long; label one later if you like. Idle time does not turn an interruption
-  into an away slice; locking the screen or suspending still does.
+  into an away slice; locking the screen or suspending still does. If you
+  forget to end one: idle a while (`back_after`, `.001`) and then at the
+  keyboard again, the palette asks whether you are back. I resumes, and N
+  says what you do now, both from your first input; Esc means you are still
+  interrupted.
 - **Away** slices start at your last input when you go idle, lock the screen,
   suspend or shut down. Nothing is inferred about them and nothing asks you
   about them; label one yourself if you ever want to.
@@ -117,7 +121,9 @@ M  More
 
 An interruption is one key, I, with no typing. Press it again when it is over
 and you are back on what you intended before it; saying what you do now (N)
-also ends it. Split at… is how you say a slice ended earlier: type `@` to list
+also ends it. Once it has seen you idle a while and back at the keyboard (and
+asked), I and N, and starting a plan, cut at your first input after that idle
+stretch, not at the key; Esc on that question leaves it at the key. Split at… is how you say a slice ended earlier: type `@` to list
 the moments the focused window switched, pick one, and say what came after.
 Undo reverts your last change to the slices, one change at a time; plans and
 window evidence are not part of it.

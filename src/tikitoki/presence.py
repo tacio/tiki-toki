@@ -7,7 +7,10 @@ is never inferred to be anything, only left for you to label.
 
 During an interruption you said where you are, so idle time does not cut it
 into an away slice: a phone call leaves the keyboard alone. Locking the
-screen, suspending or shutting down still do.
+screen, suspending or shutting down still do. Idle a while (`back_after`) and
+then at the keyboard again looks like the interruption is over: that first
+input is kept as `back`, for the daemon to ask whether you are back. Nothing
+cuts by itself.
 """
 
 from __future__ import annotations
@@ -31,6 +34,15 @@ class Returned:
     previous_intent: str | None
 
 
+@dataclass(frozen=True)
+class Back:
+    """In the interruption `mark`, you were idle a while and came back to the
+    keyboard at `at`, which looks like it is over."""
+
+    mark: str
+    at: int
+
+
 class Presence:
     def __init__(self, stream: Stream, settings: Settings) -> None:
         self.stream = stream
@@ -38,6 +50,8 @@ class Presence:
         self.reasons: set[str] = set()
         self.last_tick: int | None = None
         self.has_idle = False
+        self.idle_in: str | None = None  # the interruption you were idle in, a while
+        self.back: Back | None = None
 
     @property
     def away(self) -> bool:
@@ -67,7 +81,10 @@ class Presence:
                 return self._arrive(now, now)
             return None
         self.has_idle = True
-        presence = self.stream.current().presence
+        current = self.stream.current()
+        presence = current.presence
+        if presence == "interrupted":
+            self._watch_interruption(current.mark.id, current.start, now, idle)
         if idle >= self.settings.away_after:
             if presence == "here":
                 self._leave(now - idle, "idle", now)
@@ -84,6 +101,21 @@ class Presence:
             self._leave(now, "sleep" if "sleep" in self.reasons else "lock", now)
         return None
 
+    def back_at(self) -> int | None:
+        """Where the interruption you are in seems to have ended: your first input
+        after a while idle (see `back`). None once you moved on from it."""
+        back = self.back
+        if back is None or not self.stream.started():
+            return None
+        current = self.stream.current()
+        if (
+            current.presence != "interrupted"
+            or current.mark.id != back.mark
+            or back.at <= current.start
+        ):
+            return None
+        return back.at
+
     def lock(self, now: int, locked: bool, reason: str = "lock") -> Returned | None:
         """Screen locked or session switched away (`reason` keeps the causes apart)."""
         return self._hold(now, locked, reason, "lock")
@@ -98,6 +130,17 @@ class Presence:
         self.reasons.add("off")
 
     # -- internals -------------------------------------------------------------------
+
+    def _watch_interruption(self, mark: str, start: int, now: int, idle: int) -> None:
+        back_after = self.settings.back_after
+        if back_after is None:
+            return
+        if idle >= back_after:
+            self.idle_in = mark
+        elif self.idle_in == mark:
+            self.idle_in = None
+            if now - idle > start:
+                self.back = Back(mark, now - idle)
 
     def _hold(self, now: int, active: bool, reason: str, source: str) -> Returned | None:
         if active:

@@ -50,6 +50,7 @@ class Host(Protocol):
     def status(self) -> dict[str, Any]: ...
     def focused_app(self) -> str | None: ...
     def reload_ignored(self) -> None: ...
+    def back_at(self) -> int | None: ...
 
 
 @dataclass
@@ -341,6 +342,12 @@ class Menu:
         if self.host is not None:
             self.host.changed()
 
+    def cut_at(self) -> int:
+        """Where what you do now begins: now, or, back from an interruption you were
+        idle in a while, your first input after it (the service saw it)."""
+        back = self.host.back_at() if self.host is not None else None
+        return back if back is not None else self.now()
+
     def tell(self, text: str, error: bool = False) -> None:
         self.feedback, self.error = text, error
 
@@ -491,7 +498,7 @@ class Menu:
 
     def do_now(self) -> Reply:
         def submit(text: str) -> Reply:
-            part = ops.now(self.stream, text, self.now())
+            part = ops.now(self.stream, text, self.cut_at())
             return self._done(f"now: {part.intent or 'nothing said'}")
 
         doing = juggle.parts(self.stream.juggled(self.now())[0])
@@ -504,7 +511,7 @@ class Menu:
         ))
 
     def do_interrupt(self) -> Reply:
-        return self._done(ops.interrupt(self.stream, self.now()))
+        return self._done(ops.interrupt(self.stream, self.cut_at()))
 
     def do_away(self) -> Reply:
         return self._done(ops.away(self.desk.later, self.desk.screens_off))
@@ -537,7 +544,7 @@ class Menu:
         plan = self._plan_frame().chosen(self)
         if plan.done_at is not None:
             raise ops.UsageError("that plan is done; Space reopens it")
-        part = ops.start_plan(self.stream, plan, self.now())
+        part = ops.start_plan(self.stream, plan, self.cut_at())
         return self._done(f"now: {part.intent}")
 
     def do_plan_done(self) -> Reply:

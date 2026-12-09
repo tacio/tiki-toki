@@ -21,6 +21,10 @@ class FakeHost:
         self.changes = 0
         self.app: str | None = "Blueman-manager"
         self.reloads = 0
+        self.back: int | None = None
+
+    def back_at(self) -> int | None:
+        return self.back
 
     def asking(self) -> bool:
         return self.on
@@ -120,6 +124,34 @@ def test_arrows_wrap_and_enter_runs_the_selected_action(
     assert stream.current().presence == "interrupted"
     m = make(stream, tmp_path, day_start + 200, opened)
     assert m.view().rows[1].text == "Back from interruption"
+
+
+def test_back_from_an_interruption_cuts_at_your_first_input(
+    stream: Stream, tmp_path: Path, day_start: int, opened: list[Path]
+) -> None:
+    stream.ensure_genesis(day_start)
+    stream.now("write report", day_start + 50)
+    stream.interrupt(day_start + 100)
+    host = FakeHost()
+    host.back = day_start + 500  # the service saw you idle, then typing from here
+    m = make(stream, tmp_path, day_start + 800, opened, host)
+    assert keys(m, "i") is Reply.CLOSE
+    part = stream.current()
+    assert (part.start, part.presence, part.intent) == (day_start + 500, "here", "write report")
+
+    stream.interrupt(day_start + 900)
+    host.back = day_start + 1200
+    m = make(stream, tmp_path, day_start + 1500, opened, host)
+    keys(m, "n")
+    m.typed("review PR")
+    assert keys(m, "return") is Reply.CLOSE
+    assert (stream.current().start, stream.current().intent) == (day_start + 1200, "review PR")
+
+    host.back = None  # Esc on the question: back is when you say
+    stream.interrupt(day_start + 1600)
+    m = make(stream, tmp_path, day_start + 2000, opened, host)
+    keys(m, "i")
+    assert stream.current().start == day_start + 2000
 
 
 def test_service_actions_need_the_service(stream: Stream, tmp_path: Path, day_start: int,

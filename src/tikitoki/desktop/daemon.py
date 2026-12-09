@@ -36,7 +36,7 @@ from .. import clock, control, quiet, report  # noqa: E402
 from ..config import Paths, Settings  # noqa: E402
 from ..daykeep import Profile  # noqa: E402
 from ..focus import Checker, Question  # noqa: E402
-from ..presence import Presence, Returned  # noqa: E402
+from ..presence import Back, Presence, Returned  # noqa: E402
 from ..store import Store  # noqa: E402
 from ..stream import Stream, StreamError  # noqa: E402
 from . import placement, sound  # noqa: E402
@@ -68,6 +68,8 @@ class Daemon:
         self.asked_blank: set[str] = set()  # marks already asked what they are for
         self.timed_up: set[tuple[str, int]] = set()  # (mark, box) already told it is up
         self.warned: set[tuple[str, int]] = set()  # (mark, box) already told it is nearly up
+        self.asked_back: Back | None = None  # the last return from an interruption asked about
+        self.back_shown: Back | None = None  # the one the open palette asks about
         # What waits for a pause in your typing to open: kind -> (since, open it).
         self.waiting: dict[str, tuple[float, Callable[[], None]]] = {}
         self.waiting_timer: int | None = None
@@ -170,11 +172,18 @@ class Daemon:
         return True
 
     def _ask(self, now: int) -> None:
-        """Open the palette when a slice has no intention, or its timebox is up; say
-        so shortly before it is up."""
+        """Open the palette when a slice has no intention, or its timebox is up, or
+        you seem back from an interruption; say so shortly before a box is up."""
         if not self.asking_on or self.presence.away or not self.stream.started():
             return
         part = self.stream.current()
+        if part.presence == "interrupted":
+            back = self.presence.back
+            fresh = back is not None and back is not self.asked_back
+            if fresh and self.presence.back_at() is not None:
+                self.asked_back = back
+                self._when_quiet("back", self._ask_back)
+            return
         if part.presence != "here":
             return
         if (
@@ -238,6 +247,21 @@ class Daemon:
             reason=(f"Time's up: {name} ({took})",
                     "N: what you do now  ·  M D B: more time for this  ·  "
                     "Esc: carry on past the box"),
+        )
+
+    def _ask_back(self) -> None:
+        back = self.presence.back
+        at = self.presence.back_at()
+        if back is None or at is None:
+            return  # ended meanwhile, or you said you are still interrupted
+        before = self.stream.resumable()
+        name = (before.label or before.intent) if before is not None else None
+        self.back_shown = back
+        self.show_palette(
+            reason=("Back from the interruption?",
+                    f"Resuming at your first input, {self.profile.fraction(at)}.  "
+                    f"I: back{f' to {name}' if name else ''}  ·  N: something else  ·  "
+                    "Esc: still interrupted"),
         )
 
     def _sound(self, event: str) -> None:
@@ -406,6 +430,9 @@ class Daemon:
         self.palette.show(reason)
 
     def _closed(self) -> None:
+        if self.back_shown is not None and self.presence.back is self.back_shown:
+            self.presence.back = None  # Esc: you are still interrupted
+        self.back_shown = None
         self.palette = None
 
     # -- what the palette asks of the service (menu.Host) ------------------------------------
@@ -432,6 +459,9 @@ class Daemon:
     def focused_app(self) -> str | None:
         focused = self.windows.focused() if hasattr(self, "windows") else None
         return focused[0] if focused is not None else None
+
+    def back_at(self) -> int | None:
+        return self.presence.back_at()
 
     def reload_ignored(self) -> None:
         """Apply `ignored_apps` from the config file now, without a restart."""

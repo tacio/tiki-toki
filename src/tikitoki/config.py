@@ -28,6 +28,8 @@ SYSTEM_APPS = (
 DEFAULTS: dict[str, str] = {
     # Idle this long at the machine and the stream is cut as "away" at your last input.
     "away_after": ".005",
+    # In an interruption, idle this long and then busy again: ask whether you are back.
+    "back_after": ".001",
     # An intention can be declared for a slice only while it is this young.
     "grace": ".005",
     # Record window titles as evidence (no: record only the application).
@@ -64,6 +66,11 @@ EXAMPLE = f"""\
 
 # Idle at the machine this long and the slice is cut as away, at your last input.
 away_after = .005
+
+# During an interruption, idle time does not cut. Idle this long and then at the
+# keyboard again, and the palette asks whether you are back (resuming at your
+# first input); none = never ask.
+back_after = .001
 
 # An intention can only be declared while its slice is younger than this.
 grace = .005
@@ -162,6 +169,7 @@ def _xdg(env: Mapping[str, str], name: str, default: Path) -> Path:
 @dataclass(frozen=True)
 class Settings:
     away_after: int
+    back_after: int | None
     grace: int
     window_titles: bool
     untitled_apps: frozenset[str]
@@ -186,6 +194,7 @@ class Settings:
         try:
             settings = cls(
                 away_after=profile.parse_duration(raw["away_after"]),
+                back_after=_optional_duration(profile, raw["back_after"]),
                 grace=profile.parse_duration(raw["grace"]),
                 window_titles=_flag(raw["window_titles"]),
                 untitled_apps=_names(raw["untitled_apps"]),

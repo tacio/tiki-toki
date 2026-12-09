@@ -1,6 +1,8 @@
 from __future__ import annotations
 
-from tikitoki.presence import GAP, Presence, Returned
+from dataclasses import replace
+
+from tikitoki.presence import GAP, Back, Presence, Returned
 from tikitoki.stream import Stream
 
 
@@ -137,6 +139,54 @@ def test_idle_does_not_cut_an_interruption(stream: Stream, day_start: int) -> No
     assert tick(presence, day_start + 3000, 2) is None
     assert marks(stream)[-1] == (day_start + 1100, "interrupted", "you")
     assert not presence.away
+
+
+def test_idle_then_busy_in_an_interruption_looks_like_you_are_back(
+    stream: Stream, day_start: int
+) -> None:
+    presence = started(stream, day_start)
+    stream.now("write report", day_start + 1000)
+    part = stream.interrupt(day_start + 1100)
+    back_after = stream.settings.back_after
+    assert back_after is not None
+    tick(presence, day_start + 1200, 30)  # a short pause is not it
+    tick(presence, day_start + 1300, 1)
+    assert presence.back is None and presence.back_at() is None
+    tick(presence, day_start + 1300 + back_after, back_after)  # on the phone
+    assert presence.back is None
+    tick(presence, day_start + 2000, 4)  # typing again
+    assert presence.back == Back(part.mark.id, day_start + 1996)
+    assert presence.back_at() == day_start + 1996
+    # Nothing is cut by itself: you are still interrupted until you say.
+    assert marks(stream)[-1] == (day_start + 1100, "interrupted", "you")
+    # Idle again and back again: the later return is the one.
+    tick(presence, day_start + 2100 + back_after, back_after + 100)
+    tick(presence, day_start + 3000, 2)
+    assert presence.back_at() == day_start + 2998
+    # Once the interruption is over, it is no return from anything.
+    stream.interrupt(day_start + 3100)
+    assert presence.back_at() is None
+    stream.interrupt(day_start + 3200)
+    assert presence.back_at() is None  # a new interruption, not that one
+
+
+def test_back_after_none_never_looks(stream: Stream, day_start: int) -> None:
+    stream = Stream(stream.store, stream.profile, replace(stream.settings, back_after=None))
+    presence = started(stream, day_start)
+    stream.interrupt(day_start + 1000)
+    tick(presence, day_start + 5000, 3900)
+    tick(presence, day_start + 6000, 1)
+    assert presence.back is None
+
+
+def test_idle_outside_an_interruption_is_no_return(stream: Stream, day_start: int) -> None:
+    presence = started(stream, day_start)
+    stream.now("write report", day_start + 1000)
+    tick(presence, day_start + 1200, 150)
+    tick(presence, day_start + 1300, 1)
+    stream.interrupt(day_start + 1400)
+    tick(presence, day_start + 1500, 1)
+    assert presence.back is None
 
 
 def test_locking_during_an_interruption_cuts_away_and_offers_to_resume(

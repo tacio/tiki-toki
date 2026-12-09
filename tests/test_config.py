@@ -54,8 +54,9 @@ def test_asking_and_timebox_settings(profile: Profile, tmp_path: Path) -> None:
     )
     assert (mine.timebox, mine.learn_after, mine.panel_side) == (None, 0, "left")
     assert (mine.box_warn, mine.sound) == (173, True)
-    quiet = _settings(profile, tmp_path, "box_warn = none\nsound = no\n")
-    assert (quiet.box_warn, quiet.sound) == (None, False)
+    assert mine.back_after == 86  # .001 of the day
+    quiet = _settings(profile, tmp_path, "box_warn = none\nsound = no\nback_after = none\n")
+    assert (quiet.box_warn, quiet.sound, quiet.back_after) == (None, False, None)
     assert mine.trusts("mate-terminal") and not mine.trusts("Telegram")
     for text, error in (
         ("ask_blank_after = .0050\n", "shorter than grace"),
