@@ -2,7 +2,7 @@
 
 It shows the slice you are in and its timebox, and the plan list in your order,
 with the plan you are on highlighted. It is for glancing: you add and start
-plans in the palette (Right Win, P). It never starts anything. Click the
+plans in the palette (Right Win or Ctrl+Alt+Z, P). It never starts anything. Click the
 header (or More → Fold plan panel) to fold it into a thin strip that shows only
 the time left.
 
@@ -135,6 +135,7 @@ class Panel:
     def _placeholder() -> Gtk.Widget:
         label = Gtk.Label(label=f"Nothing planned.\nAdd plans: {HOTKEY_LABEL}, P, A.")
         label.set_justify(Gtk.Justification.CENTER)
+        label.set_line_wrap(True)
         label.get_style_context().add_class("tt-panel-hint")
         label.show()
         return label

@@ -63,9 +63,10 @@ mark to the next; the last one is still running.
   doing and `- review PR` drops one, any number of them; each is one cut, and
   the timebox carries on (the default one, if any, if it was over). Switching between
   their windows then cuts nothing: the first time you settle on a window, a
-  small box asks which intention it is for (1, 2, …, or N for neither), and
-  that answer holds for as long as you juggle it. An application you confirmed
-  `learn_after` times for just one of them is not asked about. `tt day` splits
+  small box asks which intention it is for (1, 2, …, N for neither, or C to
+  close it), and that answer holds for as long as you juggle it. A window opened
+  during the juggle, of an application you confirmed `learn_after` times for
+  just one of them, is not asked about. `tt day` splits
   a juggle by the windows you bound, `write report .0250 · review PR .0110 ·
   shared .0040`; time in windows bound to none of them is shared. Only a
   spaced ` & ` separates: `Q&A prep` is one intention.
@@ -74,12 +75,18 @@ mark to the next; the last one is still running.
   to say (Plan → Enter, or Now, which suggests open plans first). A plan is
   done only when you tick it.
 - **Asking**: a slice at the machine with no intention gets the palette by
-  itself after `.002`, while you can still declare one. When you settle on an
-  application that is new to an intended slice, a small box asks whether it is
-  part of it. *Yes* holds for the rest of the slice, and after two yeses for the
-  same intention that application is not asked about again (`learn_after`).
-  *No* opens the palette: go back, or say what you are doing now. Unanswered
-  questions go away by themselves and are counted. *Pause asking* (More → Q,
+  itself after `.002`, while you can still declare one. In an intended slice a
+  small box asks whether a window is part of it: a window you open, as soon as
+  it has focus; a window that was already open (perhaps left over from before,
+  even the one you are on when the slice begins), the first time you settle on
+  it. It asks about windows, not applications, so one terminal or browser window
+  per task works; a dialog counts as its window. *Yes* holds for that window and
+  that intention, also after an interruption. *No* opens the palette: go back,
+  or say what you are doing now. *Close* closes the window and puts you back on
+  the one you came from (it counts as a No). After two yeses for the same
+  intention, new windows of that application are not asked about
+  (`learn_after`); windows already open always are. Unanswered questions go
+  away by themselves and are counted. *Pause asking* (More → Q,
   or the tray menu) stops all of this for the session.
 - **Nothing catches your typing**: whatever opens by itself (the palette when
   time is up or a slice has no intention, the focus question) waits for a
@@ -197,9 +204,11 @@ scripts/install.sh --uninstall
 
 It installs `tt` into `~/.local/bin` (an environment that sees the system
 PyGObject), a systemd user service started at login by an autostart entry,
-and one MATE keybinding in the first free custom slot: the right Win key on
-its own runs `tt prompt`, which opens the palette. Set `HOTKEY='<Primary><Alt>t'`
-to choose another; it never takes a key that is already bound. An upgrade moves
+and two MATE keybindings in free custom slots that run `tt prompt`, which opens
+the palette: the right Win key on its own, and Ctrl+Alt+Z for a laptop keyboard,
+which has no right Win key. Set `HOTKEY='<Primary><Alt>t'` to choose another main
+key, and `HOTKEY2=…` another laptop key (`HOTKEY2=` skips it); neither takes a
+key that is already bound. An upgrade moves
 the palette off Ctrl+Alt+Space, the hotkey of earlier versions, and removes
 their Ctrl+Alt+I and Ctrl+Alt+P bindings (both are in the palette now). (Left
 Win combinations do not work on Linux Mint while mintmenu holds the left Win

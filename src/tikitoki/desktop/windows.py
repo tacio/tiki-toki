@@ -2,7 +2,10 @@
 
 A span records the application, the title (when kept) and the X window id, so
 two windows of the same application (two terminals, two browser windows) are
-told apart: a juggle binds windows, not applications.
+told apart: focus checks ask about windows, not applications. A dialog counts as
+the window it belongs to (a Save dialog is still the editor), so it is never
+asked about. A window opened while the service runs is noted, and the first
+time it has focus it is reported at once, without waiting to see you settle.
 """
 
 from __future__ import annotations
@@ -32,8 +35,9 @@ class WindowWatcher:
         store: Store,
         now: Callable[[], int],
         settings: Settings,
-        # Called with (app, window id, whether the application changed).
-        on_settled: Callable[[str, int | None, bool], None] = lambda app, window, new: None,
+        # Called with (app, window id) once you settled on a window, or at once
+        # for a window just opened.
+        on_settled: Callable[[str, int | None], None] = lambda app, window: None,
     ) -> None:
         self.store = store
         self.now = now
@@ -44,6 +48,9 @@ class WindowWatcher:
         self.span: int | None = None
         self.span_start = 0
         self.identity: tuple[str, str | None, int | None] | None = None  # app, title, xid
+        self.previous: int | None = None  # the window in focus before this one
+        self.opened: dict[int, int] = {}  # xid -> when it was opened, if seen
+        self.unseen: set[int] = set()  # opened, never in focus yet
         self.window: Any = None
         self.name_handler: int | None = None
         self.screen = Wnck.Screen.get_default()
@@ -54,6 +61,8 @@ class WindowWatcher:
             return False
         self.screen.force_update()
         self.screen.connect("active-window-changed", self._active_changed)
+        self.screen.connect("window-opened", self._window_opened)
+        self.screen.connect("window-closed", self._window_closed)
         self._follow(self.screen.get_active_window())
         return True
 
@@ -68,6 +77,31 @@ class WindowWatcher:
 
     def _active_changed(self, screen: Any, _previous: Any) -> None:
         self._follow(screen.get_active_window())
+
+    def _window_opened(self, _screen: Any, window: Any) -> None:
+        if window.get_transient() is None:  # a dialog is its window's, not a new one
+            xid = window.get_xid()
+            self.opened[xid] = self.now()
+            self.unseen.add(xid)
+
+    def _window_closed(self, _screen: Any, window: Any) -> None:
+        xid = window.get_xid()
+        self.opened.pop(xid, None)
+        self.unseen.discard(xid)
+
+    def opened_at(self, window: int | None) -> int | None:
+        """When this window was opened, if the service saw it open."""
+        return None if window is None else self.opened.get(window)
+
+    @staticmethod
+    def _top(window: Any) -> Any:
+        """The window a dialog belongs to (following dialogs of dialogs), else itself."""
+        for _ in range(8):
+            parent = window.get_transient()
+            if parent is None:
+                break
+            window = parent
+        return window
 
     def _identify(self) -> tuple[str, str | None, int | None] | None:
         window = self.window
@@ -86,7 +120,7 @@ class WindowWatcher:
             return self.identity
         app = group or instance or "?"
         title = window.get_name() if self.settings.keeps_title(group, instance) else None
-        return app, title, window.get_xid()
+        return app, title, self._top(window).get_xid()
 
     def focused(self) -> tuple[str, int | None] | None:
         """The application and window id in focus, None while away or before any."""
@@ -104,8 +138,17 @@ class WindowWatcher:
             and (self.identity is None or identity[::2] != self.identity[::2])
             and self._workplace()
         ):
-            new_app = self.identity is None or identity[0] != self.identity[0]
-            self._settle(identity[0], identity[2], new_app)
+            xid = identity[2]
+            fresh = xid is not None and xid in self.unseen
+            self._settle(identity[0], xid, 0 if fresh else SETTLE)
+        if identity is not None and identity[2] is not None:
+            self.unseen.discard(identity[2])
+        if (
+            identity is not None
+            and self.identity is not None
+            and identity[2] != self.identity[2]
+        ):
+            self.previous = self.identity[2]
         with self.store.transaction():
             if self.span is not None and identity is not None and now - self.span_start < SLIVER:
                 self.store.retitle_span(self.span, *identity)
@@ -118,24 +161,24 @@ class WindowWatcher:
             self.identity = identity
 
     def _workplace(self) -> bool:
-        """Whether the focused window is somewhere you work (not the desktop or a panel)."""
+        """Whether the focused window is somewhere you work: an ordinary window or a
+        dialog of one (not the desktop, a panel, a menu or a splash screen)."""
         if self.window is None:
             return False
-        kind = self.window.get_window_type()
-        return kind not in (Wnck.WindowType.DESKTOP, Wnck.WindowType.DOCK)
+        return self._top(self.window).get_window_type() == Wnck.WindowType.NORMAL
 
-    def _settle(self, app: str, window: int | None, new_app: bool) -> None:
-        """Call on_settled if focus is still on this window after SETTLE seconds."""
+    def _settle(self, app: str, window: int | None, delay: int = SETTLE) -> None:
+        """Call on_settled if focus is still on this window after `delay` seconds."""
         if self.settling is not None:
             GLib.source_remove(self.settling)
 
         def settled() -> bool:
             self.settling = None
             if self.focused() == (app, window):
-                self.on_settled(app, window, new_app)
+                self.on_settled(app, window)
             return GLib.SOURCE_REMOVE
 
-        self.settling = GLib.timeout_add_seconds(SETTLE, settled)
+        self.settling = GLib.timeout_add_seconds(delay, settled)
 
     def _close(self, now: int) -> None:
         if self.span is not None:
@@ -143,10 +186,19 @@ class WindowWatcher:
         self.span = None
 
     def recheck(self) -> None:
-        """Settle again on the window in focus (a juggle just began: is it bound?)."""
+        """Settle again on the window in focus (a slice just began: is it part of it?)."""
         focused = self.focused()
         if focused is not None and self._workplace():
-            self._settle(*focused, False)
+            self._settle(*focused)
+
+    def close(self, window: int, stamp: int) -> None:
+        """Close `window` and go back to the one you were on before it, if still open."""
+        target = Wnck.Window.get(window)
+        back = Wnck.Window.get(self.previous) if self.previous not in (None, window) else None
+        if target is not None:
+            target.close(stamp)
+        if back is not None:
+            back.activate(stamp)
 
     def ignore_changed(self, settings: Settings) -> None:
         """The ignore list changed: stop keeping the window in focus if it is now on it."""

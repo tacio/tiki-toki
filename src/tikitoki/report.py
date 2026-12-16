@@ -195,7 +195,7 @@ def evidence_view(stream: Stream, part: Slice, now: int) -> str:
         said = {"yes": "part of it", "no": "not part of it", "none": "unanswered"}
         for check in checks:
             answer = said[check.answer]
-            if check.window is not None and check.answer == "yes":
+            if len(part.intents) > 1 and check.window is not None and check.answer == "yes":
                 answer = f"for “{check.intent}”"  # a juggle's window, bound
             lines.append(f"  @{profile.stamp(check.at)}  {check.app}: {answer}")
     points = evidence.switch_points(spans, part.start, end)

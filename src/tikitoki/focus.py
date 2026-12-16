@@ -1,10 +1,20 @@
-"""Focus checks: when you settle on an application, is it part of what you intended?
+"""Focus checks: is the window you are on part of what you intended?
 
 Free of GTK so it can be tested. The daemon asks; this decides whether to.
-Asking less over time starts simple: once you have said yes to an application
-`learn_after` times for the same intention, it is not asked about again for
-that intention. Every question and answer is kept (`checks`), so a smarter
-rule can learn from the same record later.
+The question is about a window (its X id), not an application: you may keep
+one terminal or browser window per task. Each window is asked about once per
+intention: a yes holds for that window and that intention, in this slice and
+any later one that intends the same (after an interruption, say). A no or no
+answer holds nothing, so going back to that window asks again.
+
+A window opened during the slice is asked about as soon as it has focus; one
+that was already open (perhaps left over from what you did before, even the
+one you are on when the slice begins) the first time you settle on it. Asking
+less over time starts simple: a window opened during the slice, of an
+application you said yes to `learn_after` times for the same intention, is not
+asked about. Windows that were already open are always asked. Every question
+and answer is kept (`checks`), so a smarter rule can learn from the same
+record later.
 
 In a juggle (several intentions at once) the question is which of them a
 window is for, asked once per window: the answer binds it, and switching
@@ -35,34 +45,27 @@ class Checker:
         self.store = store
         self.settings = settings
 
-    def first_app(self, part: Slice) -> str | None:
-        """The application in focus when the slice began: what you started it in."""
-        spans = self.store.spans(part.start, part.start + 1)
-        return spans[-1].app if spans else None
-
-    def question(self, part: Slice, app: str, window: int | None = None) -> Question | None:
-        """What to ask about `app` in this slice, or None to leave you alone."""
+    def question(
+        self, part: Slice, app: str, window: int | None = None, opened: int | None = None
+    ) -> Question | None:
+        """What to ask about `app`'s `window` in this slice, or None to leave you alone.
+        `opened` is when the window was opened, if that was seen."""
         if not self.settings.focus_checks or part.presence != "here" or not part.intent:
             return None
         if self.settings.trusts(app):
             return None
-        if len(part.intents) > 1:
-            return self._which(part, app, window)
-        if app == self.first_app(part):
+        names = part.intents
+        if juggle.said(self.store, names, app, window) is not None:
+            return None  # you already said which intention this window is for
+        if window is None and any(
+            c.app == app and c.answer == "yes" for c in self.store.checks_of(part.mark.id)
+        ):
+            return None  # no window to tell apart: a yes holds for the application
+        born = opened is not None and opened >= part.start
+        if born and juggle.learned(self.store, self.settings, names, app) is not None:
             return None
-        if any(c.app == app and c.answer == "yes" for c in self.store.checks_of(part.mark.id)):
-            return None  # you already said it belongs to this slice
-        learned = self.settings.learn_after
-        if learned and self.store.confirmations(part.intent, app) >= learned:
-            return None
-        return Question(app, part.intent, part.mark.id)
-
-    def _which(self, part: Slice, app: str, window: int | None) -> Question | None:
-        """In a juggle: which intention is this window for, unless it is already bound."""
-        assert part.intent is not None
-        if juggle.bound(self.store, self.settings, part.intents, app, window) is not None:
-            return None
-        return Question(app, part.intent, part.mark.id, part.intents, window)
+        choices = names if len(names) > 1 else ()
+        return Question(app, part.intent, part.mark.id, choices, window)
 
     def focus(self, part: Slice, app: str, window: int | None) -> str | None:
         """The intention of a juggle that the focused window is bound to, if any."""

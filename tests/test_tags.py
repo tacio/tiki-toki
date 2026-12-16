@@ -79,4 +79,5 @@ def test_learning_ignores_tags(store: Store, stream: Stream, day_start: int) -> 
     store.add_check(day_start + 1020, first.mark.id, first.intent, "Gedit", "yes")
     assert store.confirmations("Write report", "Gedit") == 2
     part = ops.now(stream, "write report", day_start + 2000)
-    assert Checker(store, stream.settings).question(part, "Gedit") is None
+    # A Gedit window opened in this slice is learned; tags make no difference.
+    assert Checker(store, stream.settings).question(part, "Gedit", 5, day_start + 2010) is None

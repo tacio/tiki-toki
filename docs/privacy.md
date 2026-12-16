@@ -11,10 +11,10 @@ permissions). Tiki-Toki makes no network connections.
   history so it can be undone.
 - **Plans**: the tasks you add to the plan list, their order, timebox, and
   when you marked them done.
-- **Focus checks**: when you were asked whether an application was part of a
-  slice, the application's name (never a title), the intention, and your answer
-  (yes, no, or none). In a juggle, also the window's X id and the intention you
-  said the window was for. Set `focus_checks = no` to stop asking and recording them.
+- **Focus checks**: when you were asked whether a window was part of a slice,
+  the application's name (never a title), the window's X id, the intention, and
+  your answer (yes, no, or none; closing the window counts as no). In a juggle,
+  also the intention you said the window was for. Set `focus_checks = no` to stop asking and recording them.
 - **Window evidence**: which application had focus, from when to when, its
   window title, and its X window id (a number that tells two windows of the
   same application apart while they are open). Browsers are the exception: a browser's window title is its

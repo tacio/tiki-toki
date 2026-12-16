@@ -79,11 +79,28 @@ def bound(
     Your latest answer about the window (given before `before`) decides; failing
     that, an application learned for exactly one of the intentions.
     """
+    hit = said(store, names, app, window, before)
+    if hit is not None:
+        return hit
+    return learned(store, settings, names, app, before)
+
+
+def said(
+    store: Store, names: tuple[str, ...], app: str, window: int | None, before: int = EVER
+) -> str | None:
+    """Which of `names` you last said this window was for (before `before`), if any."""
     if window is not None:
         for intent in store.bindings(window, app, before):
             hit = find(names, intent)
             if hit is not None:
                 return hit
+    return None
+
+
+def learned(
+    store: Store, settings: Settings, names: tuple[str, ...], app: str, before: int = EVER
+) -> str | None:
+    """The one of `names` this application was confirmed for often enough, if just one."""
     if settings.learn_after:
         learned = [
             name for name in names

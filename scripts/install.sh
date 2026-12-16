@@ -4,9 +4,10 @@
 #   scripts/install.sh --apply    install (or upgrade) and start the service
 #   scripts/install.sh --uninstall
 # HOTKEY='<Primary><Alt>t' scripts/install.sh --apply   chooses another hotkey for the palette.
-# It is the only hotkey: everything else is in the palette. An upgrade moves the
-# palette off Ctrl+Alt+Space (the earlier default) and removes the older
-# `tt interrupt` and `tt panel` hotkeys.
+# HOTKEY2 is a second key for the same palette, for keyboards without a right Win
+# key (most laptops); HOTKEY2= skips it. They are the only hotkeys: everything else
+# is in the palette. An upgrade moves the palette off Ctrl+Alt+Space (the earlier
+# default) and removes the older `tt interrupt` and `tt panel` hotkeys.
 set -euo pipefail
 
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
@@ -29,6 +30,8 @@ CONFIG=$CONFIG_HOME/tiki-toki/config
 # The right Win key on its own: on Linux Mint, mintmenu grabs the left one (Super_L),
 # so Super+key combos never arrive, but it leaves Super_R alone.
 HOTKEY=${HOTKEY:-Super_R}
+# The same palette from a laptop keyboard, which has no right Win key.
+HOTKEY2=${HOTKEY2-<Primary><Alt>z}
 # The default of earlier versions; an upgrade rebinds a palette slot still on it.
 OLD_HOTKEY="<Primary><Alt>space"
 # Hotkeys of earlier versions, now actions in the palette (I, and More → P).
@@ -38,16 +41,24 @@ STAMP=$(date +%Y%m%d-%H%M%S)
 
 have_dconf() { command -v dconf >/dev/null 2>&1; }
 
-# The custom keybinding slot that already runs `tt COMMAND`, if any.
-our_slot() {
+# The custom keybinding slots that run `tt COMMAND`, one "SLOT 'BINDING'" per line.
+our_bindings() {
     have_dconf || return 0
     local slot action="$BIN_HOME/tt $1"
     for slot in $(dconf list "$KEYS/" 2>/dev/null); do
         if [[ "$(dconf read "$KEYS/${slot}action" 2>/dev/null)" == "'$action'" ]]; then
-            echo "${slot%/}"
-            return 0
+            echo "${slot%/} $(dconf read "$KEYS/${slot}binding" 2>/dev/null)"
         fi
     done
+}
+
+# The first custom keybinding slot that runs `tt COMMAND`, if any.
+our_slot() {
+    local slot binding
+    while read -r slot binding; do
+        echo "$slot"
+        return 0
+    done < <(our_bindings "$1")
 }
 
 free_slot() {
@@ -62,52 +73,80 @@ hotkey_taken() {
     [[ "$1" == "<Mod4>space" ]] && setxkbmap -query 2>/dev/null | grep -q win_space_toggle
 }
 
-# preview_hotkey COMMAND KEY
-preview_hotkey() {
-    local slot
-    slot=$(our_slot "$1")
-    if [[ -n "$slot" && "$(dconf read "$KEYS/$slot/binding")" == "'$OLD_HOTKEY'" && "$2" != "$OLD_HOTKEY" ]]; then
-        echo "  Hotkey:    $KEYS/$slot runs tt $1 on $OLD_HOTKEY; moved to $2"
-    elif [[ -n "$slot" ]]; then
-        echo "  Hotkey:    $KEYS/$slot already runs tt $1 ($(dconf read "$KEYS/$slot/binding"))"
-    elif have_dconf; then
-        echo "  Hotkey:    $2 → tt $1, in $KEYS/$(free_slot)"
-    else
-        echo "  Hotkey:    dconf not found; bind '$BIN_HOME/tt $1' to a key yourself"
-    fi
-}
-
-# bind_hotkey COMMAND KEY NAME VARIABLE
-bind_hotkey() {
-    local slot
-    slot=$(our_slot "$1")
-    if [[ -n "$slot" && "$(dconf read "$KEYS/$slot/binding")" == "'$OLD_HOTKEY'" && "$2" != "$OLD_HOTKEY" ]]; then
-        if hotkey_taken "$2"; then
-            echo "Hotkey $2 is already in use; the palette stays on $OLD_HOTKEY"
-        else
-            dconf write "$KEYS/$slot/binding" "'$2'"
-            echo "Hotkey: moved tt $1 from $OLD_HOTKEY to $2 ($KEYS/$slot)"
+# hotkey_state COMMAND KEY [main]: what binding KEY to `tt COMMAND` takes, as one of
+#   set SLOT BINDING   a slot already runs it on KEY; for the main hotkey, also on any
+#                      key you chose before, other than HOTKEY2
+#   move SLOT          the main hotkey is still on OLD_HOTKEY, and moves to KEY
+#   taken              KEY is bound to something else
+#   new                KEY goes in a free slot
+hotkey_state() {
+    local slot binding
+    while read -r slot binding; do
+        if [[ "$binding" == "'$2'" ]]; then
+            echo "set $slot $binding"
+            return 0
         fi
-    elif [[ -n "$slot" ]]; then
-        echo "Hotkey already set: $(dconf read "$KEYS/$slot/binding") runs tt $1"
-    elif hotkey_taken "$2"; then
-        echo "Hotkey $2 is already in use; set $4=… and re-run, or bind '$BIN_HOME/tt $1' yourself"
-    else
-        slot=$(free_slot)
-        dconf write "$KEYS/$slot/name" "'$3'"
-        dconf write "$KEYS/$slot/action" "'$BIN_HOME/tt $1'"
-        dconf write "$KEYS/$slot/binding" "'$2'"
-        echo "Hotkey: $2 runs tt $1 ($KEYS/$slot)"
+    done < <(our_bindings "$1")
+    if [[ "${3:-}" == main ]]; then
+        while read -r slot binding; do
+            [[ -n "$HOTKEY2" && "$binding" == "'$HOTKEY2'" ]] && continue
+            if [[ "$binding" == "'$OLD_HOTKEY'" ]] && ! hotkey_taken "$2"; then
+                echo "move $slot"
+            else
+                echo "set $slot $binding"
+            fi
+            return 0
+        done < <(our_bindings "$1")
     fi
+    if hotkey_taken "$2"; then echo taken; else echo new; fi
 }
 
-unbind_hotkey() {
-    local slot
-    slot=$(our_slot "$1")
-    if [[ -n "$slot" ]]; then
-        dconf reset -f "$KEYS/$slot/"
-        echo "Removed the tt $1 hotkey ($KEYS/$slot)${2:-}"
+# preview_hotkey COMMAND KEY [main]
+preview_hotkey() {
+    [[ -n "$2" ]] || return 0
+    if ! have_dconf; then
+        echo "  Hotkey:    dconf not found; bind '$BIN_HOME/tt $1' to a key yourself"
+        return 0
     fi
+    local state slot binding
+    read -r state slot binding < <(hotkey_state "$1" "$2" "${3:-}")
+    case "$state" in
+        set) echo "  Hotkey:    $KEYS/$slot already runs tt $1 ($binding)" ;;
+        move) echo "  Hotkey:    $KEYS/$slot runs tt $1 on $OLD_HOTKEY; moved to $2" ;;
+        taken) echo "  Hotkey:    $2 is already in use; not bound" ;;
+        new) echo "  Hotkey:    $2 → tt $1, in a free slot of $KEYS" ;;
+    esac
+}
+
+# bind_hotkey COMMAND KEY NAME VARIABLE [main]
+bind_hotkey() {
+    [[ -n "$2" ]] || return 0
+    local state slot binding
+    read -r state slot binding < <(hotkey_state "$1" "$2" "${5:-}")
+    case "$state" in
+        set)
+            echo "Hotkey already set: $binding runs tt $1" ;;
+        move)
+            dconf write "$KEYS/$slot/binding" "'$2'"
+            echo "Hotkey: moved tt $1 from $OLD_HOTKEY to $2 ($KEYS/$slot)" ;;
+        taken)
+            echo "Hotkey $2 is already in use; set $4=… and re-run, or bind '$BIN_HOME/tt $1' yourself" ;;
+        new)
+            slot=$(free_slot)
+            dconf write "$KEYS/$slot/name" "'$3'"
+            dconf write "$KEYS/$slot/action" "'$BIN_HOME/tt $1'"
+            dconf write "$KEYS/$slot/binding" "'$2'"
+            echo "Hotkey: $2 runs tt $1 ($KEYS/$slot)" ;;
+    esac
+}
+
+# Removes every slot that runs `tt COMMAND`.
+unbind_hotkey() {
+    local slot binding
+    while read -r slot binding; do
+        dconf reset -f "$KEYS/$slot/"
+        echo "Removed the tt $1 hotkey $binding ($KEYS/$slot)${2:-}"
+    done < <(our_bindings "$1")
 }
 
 preview() {
@@ -117,7 +156,8 @@ preview() {
     echo "  Autostart: $AUTOSTART (starts the service at login with your display)"
     echo "  Config:    $CONFIG (kept if present; defaults go to config.example)"
     echo "  Data:      $DATA_HOME/tiki-toki (created on first run, never replaced)"
-    preview_hotkey prompt "$HOTKEY"
+    preview_hotkey prompt "$HOTKEY" main
+    preview_hotkey prompt "$HOTKEY2"
     local command slot
     for command in $RETIRED; do
         slot=$(our_slot "$command")
@@ -166,7 +206,8 @@ apply() {
     fi
 
     if have_dconf; then
-        bind_hotkey prompt "$HOTKEY" "Tiki-Toki" HOTKEY
+        bind_hotkey prompt "$HOTKEY" "Tiki-Toki" HOTKEY main
+        bind_hotkey prompt "$HOTKEY2" "Tiki-Toki (laptop)" HOTKEY2
         local command
         for command in $RETIRED; do
             unbind_hotkey "$command" " (it is in the palette now)"

@@ -69,6 +69,9 @@ class Daemon:
         self.timed_up: set[tuple[str, int]] = set()  # (mark, box) already told it is up
         self.warned: set[tuple[str, int]] = set()  # (mark, box) already told it is nearly up
         self.asked_back: Back | None = None  # the last return from an interruption asked about
+        self.slice_seen: str | None = None  # the mark whose window was last asked about
+        # (slice, window) of the last No: the next slice may be named from that window.
+        self.left_for: tuple[str, int | None] | None = None
         self.back_shown: Back | None = None  # the one the open palette asks about
         # What waits for a pause in your typing to open: kind -> (since, open it).
         self.waiting: dict[str, tuple[float, Callable[[], None]]] = {}
@@ -169,7 +172,24 @@ class Daemon:
         returned = self.presence.tick(now, self.idle.seconds())
         self._after_presence(returned)
         self._ask(now)
+        self._new_slice()
         return True
+
+    def _new_slice(self) -> None:
+        """A slice just began: is the window you are on part of it? It may be left
+        over from what you did before. Not when you said No to this window and
+        named the new slice from there: that is what it is for."""
+        if not self.stream.started():
+            return
+        mark = self.stream.current().mark.id
+        if mark == self.slice_seen:
+            return
+        before, self.slice_seen = self.slice_seen, mark
+        focused = self.windows.focused()
+        left_for, self.left_for = self.left_for, None
+        if focused is not None and left_for == (before, focused[1]):
+            return
+        self.windows.recheck()
 
     def _ask(self, now: int) -> None:
         """Open the palette when a slice has no intention, or its timebox is up, or
@@ -314,18 +334,18 @@ class Daemon:
             self.store.set_meta("last_alive", str(now))
         self._after_presence(returned)
 
-    def _settled(self, app: str, window: int | None, new_app: bool) -> None:
-        """You settled on a window: ask whether it is part of this slice (in a juggle,
-        which of its intentions it is for)."""
+    def _settled(self, app: str, window: int | None) -> None:
+        """You settled on a window (or one just opened has focus): ask whether it is
+        part of this slice (in a juggle, which of its intentions it is for)."""
         if self.presence.away or not self.stream.started():
             return
         part = self.stream.current()
         juggling = len(part.intents) > 1
         if juggling:
             self.refresh()  # the panel and tray show the intention of this window
-        if not self.asking_on or not (juggling or new_app):
+        if not self.asking_on:
             return
-        if self.checker.question(part, app, window) is not None:
+        if self.checker.question(part, app, window, self.windows.opened_at(window)) is not None:
             self._when_quiet("check", lambda: self._check(app, window))
 
     def _check(self, app: str, window: int | None) -> None:
@@ -333,18 +353,27 @@ class Daemon:
         a question."""
         if self.windows.focused() != (app, window) or not self.stream.started():
             return
-        question = self.checker.question(self.stream.current(), app, window)
+        question = self.checker.question(
+            self.stream.current(), app, window, self.windows.opened_at(window)
+        )
         if question is None:
             return
         if question.choices:
             self._ask_which(question)
             return
-        check = self.store.add_check(clock.now(), question.mark_id, question.intent, app)
+        check = self.store.add_check(
+            clock.now(), question.mark_id, question.intent, app, window=window
+        )
 
         def answered(answer: str) -> None:
-            self.store.answer_check(check, answer)
             LOGGER.info("focus check: %s for %s: %s", app, question.intent, answer)
+            if answer == "close":
+                self.store.answer_check(check, "no")
+                self._close(window)
+                return
+            self.store.answer_check(check, answer)
             if answer == "no":
+                self.left_for = (question.mark_id, window)
                 self.show_palette(
                     reason=(f"{app} is not part of “{question.intent}”",
                             "Esc: go back to it  ·  N: what you are doing now"),
@@ -360,9 +389,15 @@ class Daemon:
         )
 
         def answered(answer: str, name: str | None) -> None:
-            self.store.answer_check(check, answer, name)
             LOGGER.info("focus check: %s in %s: %s %s", app, question.intent, answer, name or "")
+            if answer == "close":
+                self.store.answer_check(check, "no")
+                self._close(question.window)
+                self.refresh()
+                return
+            self.store.answer_check(check, answer, name)
             if answer == "no":
+                self.left_for = (question.mark_id, question.window)
                 self.show_palette(
                     reason=(f"{app} is none of “{question.intent}”",
                             "Esc: go back to them  ·  N: what you are doing now "
@@ -371,6 +406,12 @@ class Daemon:
             self.refresh()
 
         self.asker.ask_which(app, question.choices, answered)
+
+    def _close(self, window: int | None) -> None:
+        """Close: the window you said is not part of it goes, and you are back on the
+        one you came from (recorded as a No)."""
+        if window is not None:
+            self.windows.close(window, Gtk.get_current_event_time())
 
     def _after_presence(self, returned: Returned | None) -> None:
         if self.presence.away:
@@ -442,6 +483,7 @@ class Daemon:
         self.refresh(rebuild=True)
         if self.stream.started() and len(self.stream.current().intents) > 1:
             self.windows.recheck()  # a juggle may have begun: is this window bound?
+        self._new_slice()
 
     def asking(self) -> bool:
         return self.asking_on

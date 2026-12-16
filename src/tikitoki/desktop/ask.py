@@ -1,9 +1,10 @@
-"""The focus question: is the application you settled on part of what you intended?
+"""The focus question: is the window you are on part of what you intended?
 
 It opens in the middle of the screen like the palette, and takes focus so you
-answer it there and then: Y (yes), N (no: then say what you are doing now), or
-Esc to leave it unanswered. In a juggle it asks which intention the window is
-for instead: 1, 2, … (one per intention), N for neither, or Esc. It opens only
+answer it there and then: Y (yes), N (no: then say what you are doing now),
+C (close: the window goes and you are back where you were), or Esc to leave it
+unanswered. In a juggle it asks which intention the window is for instead:
+1, 2, … (one per intention), N for neither, C to close it, or Esc. It opens only
 in a pause in your typing, and its keys stay dimmed and do nothing until you
 have stopped typing for a moment (`quiet`), so a word you were typing cannot
 answer it. Unanswered, it goes away by itself after a while.
@@ -82,11 +83,14 @@ class Asker:
         return self.answer is not None
 
     def ask(self, app: str, intent: str, answer: Callable[[str], None]) -> None:
-        """Ask about `app`; `answer` gets yes, no, or none (no answer in time, or Esc)."""
+        """Ask about `app`'s window; `answer` gets yes, no, close, or none (no answer
+        in time, or Esc)."""
         self._show(
             app, f"Is this part of “{intent}”?",
-            [(Gdk.KEY_y, "Yes, it is", ("yes", None)), (Gdk.KEY_n, "No…", ("no", None))],
-            "Y: yes  ·  N: no, then say what you are doing now  ·  Esc",
+            [(Gdk.KEY_y, "Yes, it is", ("yes", None)), (Gdk.KEY_n, "No…", ("no", None)),
+             (Gdk.KEY_c, "Close it", ("close", None))],
+            "Y: yes  ·  N: no, then say what you are doing now  ·  "
+            "C: close it, back to what you were on  ·  Esc",
             lambda said, _name: answer(said),
         )
 
@@ -94,17 +98,18 @@ class Asker:
         self, app: str, choices: tuple[str, ...], answer: Callable[[str, str | None], None]
     ) -> None:
         """In a juggle: which of `choices` is this window for? `answer` gets
-        (yes, the intention), (no, None) for neither, or (none, None)."""
+        (yes, the intention), (no, None) for neither, (close, None), or (none, None)."""
         options: list[tuple[int, str, Answer]] = [
             (Gdk.KEY_1 + index, f"{index + 1}  {name}", ("yes", name))
             for index, name in enumerate(choices[:9])
         ]
         options.append((Gdk.KEY_n, "Neither…", ("no", None)))
+        options.append((Gdk.KEY_c, "Close it", ("close", None)))
         last = min(len(choices), 9)
         self._show(
             app, "Which of these is this window for?", options,
             f"1–{last}: that one, for as long as you juggle it  ·  "
-            "N: neither, then say what you are doing now  ·  Esc",
+            "N: neither, then say what you are doing now  ·  C: close it  ·  Esc",
             answer,
         )
 

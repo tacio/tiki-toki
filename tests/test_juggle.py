@@ -149,7 +149,7 @@ def test_asks_once_per_window_which_intention(stream: Stream, day_start: int) ->
     stream.store.extend_span(span, day_start + 1100)
     part = ops.now(stream, "write report & review PR", day_start + 1000)
     checker = Checker(stream.store, stream.settings)
-    # Even the application you started in: in a juggle it could be either.
+    # Even the window you started in: in a juggle it could be either.
     question = checker.question(part, "Code", 11)
     assert question is not None
     assert (question.choices, question.window) == (("write report", "review PR"), 11)

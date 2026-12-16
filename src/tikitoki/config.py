@@ -48,9 +48,9 @@ DEFAULTS: dict[str, str] = {
     # Open the palette by itself when a slice at the machine has no intention this long.
     "ask_blank": "yes",
     "ask_blank_after": ".002",
-    # Ask whether an application you switch to is part of what you intended.
+    # Ask whether a window you open or switch to is part of what you intended.
     "focus_checks": "yes",
-    # Stop asking about an application once you confirmed it this often for an intention.
+    # Stop asking about new windows of an application confirmed this often for an intention.
     "learn_after": "2",
     # Applications never asked about (comma-separated window classes; none for no exceptions).
     "trusted_apps": "none",
@@ -103,10 +103,10 @@ sound = yes
 ask_blank = yes
 ask_blank_after = .002
 
-# Ask whether an application you switch to is part of what you intended.
+# Ask whether a window you open or switch to is part of what you intended.
 focus_checks = yes
-# Stop asking about an application once you said yes this many times for the same
-# intention; 0 always asks.
+# Stop asking about windows you open of an application once you said yes to it this
+# many times for the same intention; 0 always asks. Windows already open always are.
 learn_after = 2
 # Applications never asked about (comma-separated window classes); none = no exceptions.
 trusted_apps = none
